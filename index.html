@@ -6353,7 +6353,7 @@ html{-webkit-tap-highlight-color:transparent;-webkit-text-size-adjust:100%}
 // primero —PEGADO_NOTA_OPCIONAL.sql, pegado y verificado el 24-sep: el CHECK
 // solo pide nota a 'en_validacion'— y recién después esta pantalla, que es el
 // orden que evita un botón que deja mandar algo que la base rechaza.
-const BUILD = 'v 20 nov 2026 · b176';   // solo fecha y número (b111): lo que trae cada versión va a la BITACORA
+const BUILD = 'v 23 nov 2026 · b177';   // solo fecha y número (b111): lo que trae cada versión va a la BITACORA
 const CURRENT_YEAR = new Date().getFullYear();
 
 // Reglas automaticas puras (sin factura, sin crear)
@@ -12554,7 +12554,19 @@ async function rzDiagProduccion(body){
 
 // Setup del Resumen: lee Odoo, arma la meta ESTABLE anclada al lunes, nivela y calcula auto/alistar.
 // Compartido por el render normal y el diagnóstico (?diag=plan) → una sola verdad.
-async function _rzSetup(){
+// Lo llaman el lobby, Compras y el Resumen, y pueden correr dos a la vez. Cada corrida arma su
+// contexto en variables propias y lo publica JUNTO (_rzCtx + _rzOverrides + _rzUltimas), y solo si
+// sigue siendo la última: una corrida vieja ya no pisa a la nueva. El caso (23-nov): Keylor confirmó
+// las Semillas 321 en medio; quedaron la existencia nueva de premezcla (1) con la lista vieja («mar 17 ·
+// 8 Semillas sin registrar»), se restaron dos veces las mismas 8 y «Por medir» pidió 10 en vez de 9.
+// La corrida vieja no publica pero tampoco vuelve antes de tiempo: espera a la nueva, así quien la
+// llamó (rzRender, el lobby) encuentra _rzCtx ya armado.
+let _rzGen=0, _rzSetupProm=null;
+function _rzSetup(){
+  const gen=++_rzGen, p=_rzSetupCorrer(gen);
+  _rzSetupProm=p; return p;
+}
+async function _rzSetupCorrer(gen){
   await nivCalendario();                      // feriados y cierre de rrhh_feriado (respaldo visible si falla)
   const cfg=await nivConfig();
   const ritmo=await nivRitmo(cfg.ritmoVentana);
@@ -12570,18 +12582,17 @@ async function _rzSetup(){
   stock.finPlan=finPlan;
   const {w0, weeks}=nivLevel(ritmo, finPlan, cfg);
   const hoy=new Date();
-  _rzCtx={cfg, ritmo, stock, w0, weeks, real, hoyStr:_ymd(hoy), mon0:_mondayProd(hoy), cargadoEn:Date.now()};
+  const ctx={cfg, ritmo, stock, w0, weeks, real, hoyStr:_ymd(hoy), mon0:_mondayProd(hoy), cargadoEn:Date.now()};
   // Pedido con día fijo (T-28): sus lecturas de Odoo no deben tumbar el Resumen entero.
-  try{ _rzCtx.dfDatos=await nivDiaFijoDatos(cfg, _rzCtx.mon0); }
-  catch(e){ _rzCtx.dfDatos={error:String(e&&e.message||e)}; }
-  _rzEdit=null; _rzSel=null; _rzAviso='';
-  _rzOverrides=await nivOverrides();          // ediciones futuras guardadas en Supabase
+  try{ ctx.dfDatos=await nivDiaFijoDatos(cfg, ctx.mon0); }
+  catch(e){ ctx.dfDatos={error:String(e&&e.message||e)}; }
+  const ov=await nivOverrides();              // ediciones futuras guardadas en Supabase
   // ÚLTIMAS producciones: plan del motor (sin real, sin override) de la semana vs Odoo real.
   // Con overrides: lo que se compara contra Odoo es el registro tal como quedó —plan del motor
   // MÁS las correcciones de Andrea—, que es el desacuerdo que importa. Sin ellos la tarjeta
   // seguía marcando "Odoo ≠ plan" contra una propuesta que ella ya había corregido.
-  const planW0={}; rzCeldas(_rzCtx.mon0, weeks[0], {}, _rzCtx.hoyStr, _rzOverrides).forEach(function(cc){ if(cc.prods&&Object.keys(cc.prods).length) planW0[cc.ds]=cc.prods; });
-  _rzUltimas=nivUltimas(planW0, real.byDate, _rzCtx.hoyStr);
+  const planW0={}; rzCeldas(ctx.mon0, weeks[0], {}, ctx.hoyStr, ov).forEach(function(cc){ if(cc.prods&&Object.keys(cc.prods).length) planW0[cc.ds]=cc.prods; });
+  let ult=nivUltimas(planW0, real.byDate, ctx.hoyStr);
   // ── LA SEMANA ANTERIOR TAMBIÉN (3-oct-2026) ─────────────────────────────
   // En fin de semana `mon0` ya es el lunes PRÓXIMO (`_mondayProd`), así que lo de arriba no
   // tiene días pasados y la producción sin cargar de la semana que terminó DESAPARECÍA. El
@@ -12592,14 +12603,17 @@ async function _rzSetup(){
   // El plan de esa semana no está guardado en ningún lado: se rehace con el nivelador desde
   // su lunes (`nivLevel` con `ref`), con las mismas ediciones. Solo cuentan sus días 'sin'.
   try{
-    const lunPrev=new Date(_rzCtx.mon0); lunPrev.setDate(lunPrev.getDate()-7);
+    const lunPrev=new Date(ctx.mon0); lunPrev.setDate(lunPrev.getDate()-7);
     const realPrev=await nivSemana(lunPrev);
     const finPrev={}; NIV_PROD.forEach(function(p){ finPrev[p]=Math.max(0,(stock.fin[p]||0)-(real.doneU[p]||0)-(realPrev.doneU[p]||0)); });
     const wPrev=nivLevel(ritmo, finPrev, cfg, lunPrev).weeks;
-    const planPrev={}; rzCeldas(lunPrev, wPrev[0], {}, _rzCtx.hoyStr, _rzOverrides).forEach(function(cc){ if(cc.prods&&Object.keys(cc.prods).length) planPrev[cc.ds]=cc.prods; });
-    const sinPrev=nivUltimas(planPrev, realPrev.byDate, _rzCtx.hoyStr).filter(function(u){ return u.kind==='sin'; });
-    _rzUltimas=_rzUltimas.concat(sinPrev);
+    const planPrev={}; rzCeldas(lunPrev, wPrev[0], {}, ctx.hoyStr, ov).forEach(function(cc){ if(cc.prods&&Object.keys(cc.prods).length) planPrev[cc.ds]=cc.prods; });
+    const sinPrev=nivUltimas(planPrev, realPrev.byDate, ctx.hoyStr).filter(function(u){ return u.kind==='sin'; });
+    ult=ult.concat(sinPrev);
   }catch(e){ try{ console.warn('[Truefie] no pude revisar la semana anterior:', (e&&e.message)||e); }catch(_){} }
+  if(gen!==_rzGen) return _rzSetupProm;       // vino una corrida más nueva: que publique ella, y se la espera
+  _rzCtx=ctx; _rzOverrides=ov; _rzUltimas=ult;
+  _rzEdit=null; _rzSel=null; _rzAviso='';
   await rzRecalcAlistar();                     // alistar + compras (usa _rzCtx)
 }
 async function cargarResumen(){
