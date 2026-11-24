@@ -19148,8 +19148,12 @@ function _lotUds(uds, pid){
   const d=(t&&t.presDiv)||1;
   // La palabra con el producto (24-nov): sin él, el Brownie decía «unidades» y se cuenta en bolsas.
   return (d>1) ? (_lotNum(uds/d)+' paq.')
-               : (_lotNum(uds)+' '+_entUniLbl((typeof NIV_INFO!=='undefined' && NIV_INFO[+pid])||null, uds));
+               : (_lotNum(uds)+' '+_entUniLbl(_lotBolsa(pid), uds));
 }
+// Solo el producto que se cuenta en bolsas sale de NIV_INFO (revisión 24-nov): con los panes, un pid que llega
+// como texto no está en INV_TERM y main lo decía en unidades; leerlo de NIV_INFO lo habría rotulado «paq.».
+function _lotBolsa(pid){ const I=(typeof NIV_INFO!=='undefined') ? NIV_INFO[+pid] : null;
+  return (I && I.presLbl==='bolsa') ? I : null; }
 function _lotCajas(uds, pid){
   const t=(typeof INV_TERM!=='undefined') ? INV_TERM.find(function(x){ return x.id===pid; }) : null;
   const f=t&&t.factor;
@@ -19168,7 +19172,7 @@ function _lotCajas(uds, pid){
 function _lotNom(pid){ const t=(typeof INV_TERM!=='undefined')
   ? INV_TERM.find(function(x){ return x.id===pid; }) : null;
   // El Brownie no está en INV_TERM (no es de Inventario M7): su nombre sale de NIV_INFO (24-nov).
-  return (t&&t.label)||((typeof NIV_INFO!=='undefined' && NIV_INFO[+pid])||{}).nom||('#'+pid); }
+  return (t&&t.label)||(_lotBolsa(pid)||{}).nom||('#'+pid); }
 
 // ── DE QUÉ ESTÁ HECHO EL SALDO DE UN LOTE ───────────────────────────────
 // Ancla · Producción · Salidas · Devoluciones · Merma · Saldo, en ese orden, que
@@ -20231,7 +20235,10 @@ function _bsExpLoteCalza(lote, q){
   if(/^\d+$/.test(Q)){ const m=/^(\d+)\//.exec(L); return !!m && (+m[1])===(+Q); }
   return L===Q;
 }
-const BS_EXP_PRODS=[451,452,453,503,472,519].concat(Object.keys(ENT_SIN_LOTE).map(Number));
+// Con el Brownie por lote (ENT_BROWNIE_LOTE_DESDE) el 533 sale de ENT_SIN_LOTE y entra a ENT_PROD: se suman los
+// dos, sin repetir, para que su total no desaparezca del resumen (revisión 24-nov).
+const BS_EXP_PRODS=[451,452,453,503,472,519].concat(ENT_PROD, Object.keys(ENT_SIN_LOTE).map(Number))
+  .filter(function(p,i,a){ return a.indexOf(p)===i; });
 
 /* ── EL MOLDE ────────────────────────────────────────────────────────────
    Entra: P = pedidos ya leídos (con `lineas[].lotes[]` y las marcas de
