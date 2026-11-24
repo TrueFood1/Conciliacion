@@ -6353,7 +6353,7 @@ html{-webkit-tap-highlight-color:transparent;-webkit-text-size-adjust:100%}
 // primero —PEGADO_NOTA_OPCIONAL.sql, pegado y verificado el 24-sep: el CHECK
 // solo pide nota a 'en_validacion'— y recién después esta pantalla, que es el
 // orden que evita un botón que deja mandar algo que la base rechaza.
-const BUILD = 'v 23 nov 2026 · b177';   // solo fecha y número (b111): lo que trae cada versión va a la BITACORA
+const BUILD = 'v 24 nov 2026 · b178';   // solo fecha y número (b111): lo que trae cada versión va a la BITACORA
 const CURRENT_YEAR = new Date().getFullYear();
 
 // Reglas automaticas puras (sin factura, sin crear)
@@ -10097,8 +10097,11 @@ function _opFechaCR(s, conHora){
 function _opProdNom(pid){ return (_opI(pid)||{}).nom || ('#'+pid); }
 const _OP_COLOR={451:'var(--p-blanco)',452:'var(--p-semillas)',453:'var(--p-frances)',503:'var(--p-buns)',472:'var(--p-pizza)',519:'var(--p-galletas)'};
 // BROWNIE MIX (Andrea, 20-nov: «quiero que keylor pueda meterla desde truefie»). Solo en ESTA pantalla: NIV_PROD y
-// NIV_INFO (Plan, Entregas, Tienda) no cambian. Su receta es por BOLSA, así que acá los «batches» son bolsas.
-const OP_BROWNIE={nom:'Brownie Mix', prem:534, rend:1, cap:0, cajaU:1, presDiv:1, presLbl:'uds'};
+// NIV_INFO (Plan, Entregas, Tienda) no cambian. Desde el 24-nov se registra IGUAL que los panes (Andrea): se piden
+// TANDAS (1 premezcla cada una) y las bolsas salen de tandas × el rendimiento de la BoM 20 que se lee de Odoo
+// (_opRendU); el 80 de acá es solo el respaldo mientras la receta no se leyó. Antes la receta era por bolsa y acá se
+// pedían bolsas: el 24-nov Keylor puso 1 pensando en 1 premezcla y la WH/MO/01553 quedó con 1 bolsa en vez de 79.
+const OP_BROWNIE={nom:'Brownie Mix', prem:534, rend:80, cap:0, cajaU:1, presDiv:1, presLbl:'uds'};
 function _opI(pid){ return +pid===533 ? OP_BROWNIE : NIV_INFO[pid]; }
 function _opProds(){ return NIV_PROD.concat([533]); }
 function _opPres(pid, uds){ if(+pid!==533) return _entPres(pid, uds);
@@ -10306,7 +10309,7 @@ function opRenderForm(){
     +_opCampoHTML('fecha','Fecha', _opInput('fecha', F.fecha, 'type="date" max="'+_opHoy()+'"'), 'id="opFechaSub"')
     +_opCampoHTML('hora_inicio','Hora de inicio', _opInput('hora_inicio', F.hora, 'type="time"'), '')
     +_opCampoHTML('lote','Lote', _opInput('lote', F.lote, 'type="text" inputmode="numeric" autocomplete="off"'), 'id="opJul"')
-    +_opCampoHTML('batches',F.pid===533?'Bolsas':'Batches', _opInput('batches', F.batches, 'type="text" inputmode="numeric" autocomplete="off"'), 'id="opRend"')
+    +_opCampoHTML('batches',F.pid===533?'Tandas':'Batches', _opInput('batches', F.batches, 'type="text" inputmode="numeric" autocomplete="off"'), 'id="opRend"')
     +'</div>';
   if(I){
     const vl=(I.presDiv>1)?('paq. de '+I.presDiv):(F.pid===519?'potes':'unidades');
@@ -10378,7 +10381,7 @@ function opDerivados(){
   if(sf) sf.innerHTML=(F.fecha && F.fecha>_opHoy()) ? '<span class="op-amb">a futuro</span>' : '';
   const sr=_opEl('opRend');
   if(sr){ const b=_opNum(F.batches);
-    sr.textContent=(I && F.pid!==533) ? (_opFmtG(_opRendU()/(I.presDiv||1))+' '+_opVentaLbl(F.pid,2)+' por batch'+(b>0?(' · '+_opFmtG(b*_opRendU()/(I.presDiv||1))+' en total'):'')) : ''; }
+    sr.textContent=I ? (_opFmtG(_opRendU()/(I.presDiv||1))+' '+_opVentaLbl(F.pid,2)+' por '+(F.pid===533?'tanda':'batch')+(b>0?(' · '+_opFmtG(b*_opRendU()/(I.presDiv||1))+' en total'):'')) : ''; }
   ['merma','sobrante'].forEach(function(k){
     const s=_opEl('opSub_'+k); if(!s) return;
     const n=_opNum(F[k].cantidad);
@@ -10657,7 +10660,7 @@ function _opReporteDoc(){
   const mermaN=N(F.merma.cantidad)||0, sobN=N(F.sobrante.cantidad)||0;
   const hero=[
     ['PRODUCIDO', venta(cont), cont!=null?_opPres(F.pid, cont*div):''],
-    F.pid===533 ? ['BOLSAS', isFinite(b)?String(b):'—', isFinite(b)?(b+' premezclas · 1 por bolsa'):'']
+    F.pid===533 ? ['TANDAS', isFinite(b)?String(b):'—', isFinite(b)?(b+' premezclas · '+_opFmtG(rendV)+' bolsas c/u = '+_opFmtG(b*rendV)):'']
       : ['BATCHES', isFinite(b)?String(b):'—', isFinite(b)?(b+' premezclas · '+_opFmtG(rendV)+' '+(div>1?'paq':'u')+' c/u = '+_opFmtG(b*rendV)):''],
     ['MERMA', mermaN?(_opFmtG(mermaN)+' '+uLbl(F.merma)):'0', mermaN?'desecho en Odoo':(sobN?('sobró '+_opFmtG(sobN)+' '+uLbl(F.sobrante)):'')],
     ['PESO PROMEDIO', O.proc.peso_promedio_g?(O.proc.peso_promedio_g+' g'):'—', (temps.length?('horno '+rango(temps)+' °C'):'')+(mins.length?(' · '+rango(mins)+' min'):'')]
@@ -10811,7 +10814,7 @@ function _opOrden(){
   else if(F.fecha>_opHoy()) falta.push('fecha a futuro');
   if(!/^\d{1,2}:\d\d$/.test(F.hora||'')) falta.push('hora de inicio');
   const lote=_opInt(F.lote), b=_opInt(F.batches);
-  if(!(lote>0)) falta.push('lote'); if(!(b>0)) falta.push(F.pid===533?'bolsas':'batches');
+  if(!(lote>0)) falta.push('lote'); if(!(b>0)) falta.push(F.pid===533?'tandas':'batches');
   const mm={};
   ['merma','sobrante'].forEach(function(k){
     const n=_opNum(F[k].cantidad), uns=_opUnidades(F.pid);
