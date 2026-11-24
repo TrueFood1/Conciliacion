@@ -13227,7 +13227,44 @@ async function rzDiagEscenarios(body){
 // Regla de oro: 0-lote / ambiguo / año-inválido van EXPLÍCITOS, nunca se asumen.
 // SOLO LECTURA de Odoo (candado intacto). Nada escribe acá.
 // ════════════════════════════════════════════════════════════════════════
-const ENT_PROD=[451,452,453,503,472,519];                     // los 6 productos
+// ── BROWNIE MIX [533] CON LOTE · EL INTERRUPTOR (24-nov-2026, pedido de Andrea) ──
+// null = APAGADO: el Brownie sigue sin lote (ENT_SIN_LOTE), exactamente como hasta hoy.
+// 'AAAA-MM-DD' = ENCENDIDO desde ese día: entra a ENT_PROD y va por lote como los seis panes
+// (producción de Odoo con lote en el chatter, saldo por lote, conteo, selector de Daniel).
+// ACTIVARLO ES ESTA LÍNEA Y NADA MÁS EN ESTE ARCHIVO; la fecha es el día en que se publica.
+//
+// ⚠️ NO SE ENCIENDE SOLO, Y NO ANTES DE ESTO (medido el 24-nov):
+//   1. WH/MO/01553 (lote «324 7/03 27», 20-nov) está en `draft` por 1 bolsa: tiene que quedar
+//      `done` con las bolsas reales. Sin una MO done con lote, el selector de Brownie está
+//      VACÍO: entLeerCrudo solo lee `state = done`.
+//   2. Las 7 bolsas del ajuste del 12-nov (lote impreso 316 7/03 27) NO tienen orden ni están
+//      en el ancla (ancla #8, corte 11-oct): para el saldo por lote no existen y el lote 316
+//      no aparece en ningún selector. Lo que quede de ellas sale sin lote ANTES de encender,
+//      o entra en un conteo (decisión de Andrea, ver la bitácora).
+//   3. El MISMO día, en Supabase: `tienda_precio.sin_lote = false` para 'brownie'. La Tienda
+//      decide sin lote en la BASE (tienda_preparar, _tienda_entregar, _tienda_exige_salida),
+//      no acá: con uno cambiado y el otro no, un pedido de la Tienda con Brownie falla
+//      con 'tienda:parcial' o 'tienda:sin_lotes'.
+//   4. truefie-escritura: TERMINADOS no tiene el 533, así que el traslado interno de una
+//      salida sin factura de Brownie (regalía, degustación…) sale «producto_raro».
+//
+// LAS FACTURAS DE ANTES DEL CORTE siguen sin lote (`_entSinLote(pid, fecha)`): la 3652 de
+// Abner (18-nov, 2 bolsas apartadas del ajuste) no puede quedar pidiendo un lote que no existe.
+// Va por la FECHA DE LA FACTURA y solo en Despachos: la Tienda la decide la base (punto 3).
+const ENT_BROWNIE_LOTE_DESDE=null;
+const ENT_BROWNIE_CON_LOTE=!!ENT_BROWNIE_LOTE_DESDE;
+// Desde qué día va por lote cada producto que ANTES salía sin lote. Lo de antes de la fecha
+// sigue sin lote (facturas, merma) y en el Historial no se marca como anomalía.
+const ENT_LOTE_DESDE=ENT_BROWNIE_CON_LOTE ? {533:ENT_BROWNIE_LOTE_DESDE} : {};
+const ENT_PROD=[451,452,453,503,472,519]                      // los 6 productos
+  .concat(ENT_BROWNIE_CON_LOTE ? [533] : []);                  // + Brownie, con el interruptor
+// El Brownie en NIV_INFO SOLO con el interruptor: medio Entregas lee NIV_INFO[pid] (nombre,
+// presDiv, cajaU). Nada de Plan ni Producción recorre las claves de NIV_INFO —todo recorre
+// NIV_PROD, que no cambia—, así que agregarlo no mete al Brownie en el plan (grep del 24-nov:
+// ningún Object.keys/values/entries(NIV_INFO)). Se cuenta en BOLSAS y no tiene caja:
+// cajaU = presDiv = 1. Mismos números que OP_BROWNIE, con su palabra: 'bolsa'.
+if(ENT_BROWNIE_CON_LOTE)
+  NIV_INFO[533]={nom:'Brownie Mix', prem:534, rend:1, cap:0, cajaU:1, presDiv:1, presLbl:'bolsa'};
 // ── LO QUE SALE POR ENTREGAS SIN LOTE (26-oct-2026, decisión de Andrea) ──
 // «Pan para moler GF (merma)» [481], lo único que compra Good Food: `consu` en Odoo, sin
 // lote, sin conteo. Son las mermas de producción y NO es uno de los seis terminados, así
@@ -13239,18 +13276,37 @@ const ENT_PROD=[451,452,453,503,472,519];                     // los 6 productos
 // DEVOLUCIONES: no se ofrece (dvProductosDeLaEntrega solo da chips con lote), así que una
 // devolución del 481 no puede tocar ningún saldo por lote; se corrige a mano en Odoo.
 // Brownie Mix [533] (13-nov): su primera tanda entró a Odoo por ajuste, sin orden ni lote.
-// Va sin lote hasta que una producción se registre con lote; ahí pasa a ENT_PROD.
-const ENT_SIN_LOTE={481:'Pan para moler GF (merma)', 533:'Brownie Mix'};
+// Va sin lote hasta que una producción se registre con lote; ahí pasa a ENT_PROD
+// (ENT_BROWNIE_LOTE_DESDE, arriba). El Pan para moler [481] no cambia nunca.
+const ENT_SIN_LOTE=Object.assign({481:'Pan para moler GF (merma)'},
+  ENT_BROWNIE_CON_LOTE ? {} : {533:'Brownie Mix'});
 const ENT_SIN_LOTE_DESDE='2026-10-22';
 // Línea de Tienda sin producto de Entregas todavía (Premezcla para Brownie, hasta su primera producción):
 // sale sin lote y queda el rastro en `tienda_pedido_linea`. Nunca se escribe en ent_*.
 const ENT_TIENDA_SIN_ID=-1;
-function _entSinLote(pid){ return +pid===ENT_TIENDA_SIN_ID || Object.prototype.hasOwnProperty.call(ENT_SIN_LOTE, +pid); }
+// `fechaDoc` (opcional, 'AAAA-MM-DD'): la fecha de la FACTURA. Solo Despachos la pasa, y solo
+// para una factura de Odoo (nunca la Tienda, ver el punto 3 de arriba). Sin fecha, la
+// respuesta es por producto, como siempre.
+function _entSinLote(pid, fechaDoc){
+  if(+pid===ENT_TIENDA_SIN_ID || Object.prototype.hasOwnProperty.call(ENT_SIN_LOTE, +pid)) return true;
+  const d=ENT_LOTE_DESDE[+pid];
+  return !!(d && fechaDoc && String(fechaDoc).slice(0,10)<d);
+}
+// Para MOSTRAR una línea ya guardada sin lotes (Historial, detalle, exportación): un producto
+// que pasó a ir por lote dejó salidas sin lote LEGÍTIMAS de antes del corte, y desde el corte
+// Despachos no deja guardar una línea suya sin lote salvo por esa misma regla. O sea que en
+// él una línea sin lote nunca es la anomalía ámbar de un pan: es «no lleva lote», en gris.
+function _entFueSinLote(pid){
+  return _entSinLote(pid) || Object.prototype.hasOwnProperty.call(ENT_LOTE_DESDE, +pid);
+}
 // Código de producto dentro del lote, formato DDD C / M AA. Cookie Dough = 6,
 // CONFIRMADO el 15-ago leyendo el chatter de WH/MO/01226 y 01228 ("089 6/9 26").
 // Hasta entonces figuraba como null y el regex solo aceptaba códigos 1-5, con lo
 // cual descartaba el juliano 089 y tomaba el 6 como si fuera el día.
-const ENT_COD={451:2,452:4,453:1,503:3,472:5,519:6};
+// Brownie = 7 (24-nov): lo escribe truefie-escritura (PROD_COD_LOTE) y está en el chatter de
+// WH/MO/01553 como «324 7/03 27». Inerte mientras el 533 no esté en ENT_PROD: _entParseLote
+// solo recibe órdenes de ENT_PROD.
+const ENT_COD={451:2,452:4,453:1,503:3,472:5,519:6,533:7};
 // ── VENTANA DE VENCIMIENTO (regla derivada, Andrea 12-ago-2026) ──────────
 // El AA del lote es el VENCIMIENTO, no la producción. Una lista fija de años
 // (24-27) se vencía cada enero Y dejaba pasar errores: con la vida útil vigente,
@@ -14462,7 +14518,11 @@ function _clRecalc(inp){
 // Se suman las cajas por un lado y las sueltas por otro, que es como se contó y
 // como se puede volver a verificar.
 function _clCajas(pid, uds){       // solo para diferencias, donde no hay conteo detrás
-  const cu=(NIV_INFO[pid]||{cajaU:1}).cajaU||1;
+  const I=NIV_INFO[pid]||{cajaU:1};
+  // Un producto SIN caja (el Brownie, cajaU = presDiv = 1, 24-nov) no se parte en «cj»: todo
+  // es resto, en su unidad. Sin esto el stock de Odoo decía «7 cj» por 7 bolsas.
+  if(I.presLbl==='bolsa') return {cajas:0, resto:uds, cajaU:1};
+  const cu=I.cajaU||1;
   return {cajas:Math.floor(uds/cu), resto:uds%cu, cajaU:cu};
 }
 // Suma cajas / sueltas / unidades de un producto, desde el ESTADO.
@@ -14476,7 +14536,8 @@ function _clTotCS(pid){
 }
 // El rótulo de la "suelta" cambia por producto: paquete en Francés/Buns/Pizza,
 // unidad en Blanco/Semillas/Galletas.
-function _clSueltaLbl(pid){ return ((NIV_INFO[pid]||{}).presLbl==='paq') ? 'paq' : 'u'; }
+function _clSueltaLbl(pid){ const pl=(NIV_INFO[pid]||{}).presLbl;
+  return pl==='paq' ? 'paq' : (pl==='bolsa' ? 'bolsas' : 'u'); }   // Brownie en bolsas (24-nov)
 // ── LO QUE SE MUESTRA, EN UNIDAD DE VENTA (T-83, 30-sep-2026) ────────────
 // Francés, Buns y Pizza se dicen en PAQUETES; Blanco, Semillas y Galletas en
 // unidades. Hasta b75 esta pantalla era la única que mostraba las `uds` crudas:
@@ -14490,7 +14551,8 @@ function _clPresDiv(pid){
 }
 function _clVentaN(pid, uds){ return _lotNum(uds/_clPresDiv(pid)); }     // el número solo
 function _clVenta(pid, uds){ return _lotUds(uds, +pid); }                  // "80 paq" · "6 u"
-function _clColVenta(pid){ return _clPresDiv(pid)>1 ? 'Paquetes' : 'Unidades'; }
+function _clColVenta(pid){ if(((NIV_INFO[pid]||{}).presLbl)==='bolsa') return 'Bolsas';
+  return _clPresDiv(pid)>1 ? 'Paquetes' : 'Unidades'; }
 // Cajas + lo que sobra, con lo que sobra en unidad de venta. Solo para lo que no
 // tiene conteo detrás (el stock de Odoo, una diferencia): ver _clCajas.
 function _clCjResto(pid, uds){
@@ -14707,7 +14769,9 @@ async function guardarConteoLote(){
 // salida queda en el estado CON NOMBRE `sin_clasificar` y Andrea o Lorena la
 // clasifican después desde Pendientes. Append-only de punta a punta.
 // ════════════════════════════════════════════════════════════════════════
-const RP_COLOR={451:'var(--p-blanco)',452:'var(--p-semillas)',453:'var(--p-frances)',503:'var(--p-buns)',472:'var(--p-pizza)',519:'var(--p-galletas)'};
+// 533 en gris (24-nov): el Brownie no tiene color de producto; sin entrada, el chip salía con
+// `--pc:undefined`. Solo se ve con ENT_BROWNIE_CON_LOTE (los chips recorren ENT_PROD).
+const RP_COLOR={451:'var(--p-blanco)',452:'var(--p-semillas)',453:'var(--p-frances)',503:'var(--p-buns)',472:'var(--p-pizza)',519:'var(--p-galletas)',533:'var(--text-3)'};
 let _rp=null, _rpLotes=null, _rpSaldo=null, _rpClientes=null, _rpGuardando=false;
 // EL CORTE DEL ANCLA VIGENTE, en ms. Es lo que separa "no tiene saldo porque se
 // acabo" de "no tiene saldo porque se produjo DESPUES de la foto". Sin el no se
@@ -14961,6 +15025,12 @@ async function _rpCalcularPuntas(g){
     // MISMA función de tiempo que la producción (`_odooMs`): comparar el corte con
     // dos parsers distintos es el error del 19-ago esperando a repetirse.
     if(!(_odooMs(m.scrapUtc)>corteMs)) return;        // ya está en el físico del ancla
+    // ANTES DE QUE EL PRODUCTO FUERA POR LOTE NO HAY LOTE AL CUAL RESTARLE (24-nov). El Brownie
+    // tiene 8 desechos del 12 al 18-nov (SP/00385…00393: regalías y consumo, 32 bolsas), todos
+    // del stock del AJUSTE, que nunca entró al saldo por lote. Contarlos los dejaría para siempre
+    // en «merma sin lote» del Brownie hasta el próximo conteo. Mismo huso: medianoche de CR.
+    const _desde=ENT_LOTE_DESDE[+m.producto];
+    if(_desde && _odooMs(m.scrapUtc) < Date.parse(_desde+'T00:00:00-06:00')) return;
 
     // ── DE QUÉ ORDEN ES · `production_id` primero, `origin` de respaldo ──
     // EL CASO, medido el 23-sep: SP/00365 (1 u de Pan Blanco) salió con
@@ -16667,6 +16737,11 @@ function _despLotesEfectivos(f,i){
   if(!e.partido) return e.lotes[0].lote ? [{lote:e.lotes[0].lote, cant:e.cant}] : [];
   return e.lotes.filter(function(x){ return x.lote && +x.cant>0; });
 }
+// La fecha que decide si una línea de Despachos va sin lote por el corte de ENT_LOTE_DESDE:
+// la de la FACTURA de Odoo. La Tienda no pasa fecha —su «sin lote» lo decide la base con
+// `tienda_precio.sin_lote`, y la pantalla tiene que decir lo mismo que tienda_preparar—, y
+// `_despTiendaLineas` y `soloSinLote` siguen preguntando solo por el producto.
+function _despFechaSinLote(f){ return (f && !f.tienda) ? (f.fecha||null) : null; }
 function _despLineaOK(f,i){
   const e=_despEst(f,i), lt=_despLotesEfectivos(f,i);
   // UNA LINEA MARCADA ESTA RESUELTA. No salio del congelador, asi que no tiene
@@ -16674,7 +16749,9 @@ function _despLineaOK(f,i){
   // de donde salio algo que no salio. Va ANTES de todo lo demas a proposito.
   if(e.marca) return true;
   // SIN LOTE POR DEFINICIÓN (ENT_SIN_LOTE, 26-oct): no hay lote que elegir.
-  if(_entSinLote(f.lineas[i].producto_id)) return true;
+  // Con la fecha de la factura (24-nov): la de antes del corte de un producto que pasó a ir por
+  // lote (ENT_LOTE_DESDE) tampoco tiene lote que elegir.
+  if(_entSinLote(f.lineas[i].producto_id, _despFechaSinLote(f))) return true;
   // UN LOTE OBSOLETO DEJA LA LINEA SIN RESOLVER. No se borra la eleccion —eso es
   // trabajo de Daniel— pero no se puede seguir con ella puesta.
   if(_despObsoletosDe(f,i).length) return false;
@@ -16898,7 +16975,7 @@ function despRenderPedido(body){
         +'<div class="dp-nm-firma">'+esc(mk.por||'—')+' · '+esc(_despCuando(mk.en)||'')+'</div>'
         +'</div>'
         +'<button class="dp-deshacer" onclick="despDesmarcar('+i+')">Deshacer</button>';
-    }else if(_entSinLote(L.producto_id)){
+    }else if(_entSinLote(L.producto_id, _despFechaSinLote(f))){   // la MISMA pregunta que _despLineaOK
       // Sin selector ni «+ otro lote»: este producto no tiene lote (ENT_SIN_LOTE).
       h+=_despCantHTML(f,i)
         +'<div class="dp-l-bot">'+_despSinLoteHTML(L.producto_id,'dp-sinlote')+'</div>'
@@ -17502,8 +17579,10 @@ function _despPendientes(f){
 }
 // «sin lote» en UN lugar (26-oct): en un terminado es una anomalía (ámbar, `clase`); en lo que
 // no tiene lote por definición (ENT_SIN_LOTE) es el estado normal y va en gris.
+// Va con `_entFueSinLote`: solo dibuja líneas que YA están sin lote (guardadas, o que Despachos
+// ya decidió que no llevan), y la del Brownie de antes del corte es estado normal, no anomalía.
 function _despSinLoteHTML(pid, clase){
-  return _entSinLote(pid) ? '<div class="de-lote dp-sinlote"><span>sin lote</span></div>'
+  return _entFueSinLote(pid) ? '<div class="de-lote dp-sinlote"><span>sin lote</span></div>'
                           : '<div class="'+clase+'"><span>sin lote</span></div>';
 }
 function despEditar(i){ const f=_despFacAbierta(); if(!f) return;
@@ -19067,7 +19146,9 @@ function _presRotulo(pid){          // + "· paq de 4 u" cuando hay paquete
 function _lotUds(uds, pid){
   const t=(typeof INV_TERM!=='undefined') ? INV_TERM.find(function(x){ return x.id===pid; }) : null;
   const d=(t&&t.presDiv)||1;
-  return (d>1) ? (_lotNum(uds/d)+' paq.') : (_lotNum(uds)+' '+_entUniLbl(null, uds));
+  // La palabra con el producto (24-nov): sin él, el Brownie decía «unidades» y se cuenta en bolsas.
+  return (d>1) ? (_lotNum(uds/d)+' paq.')
+               : (_lotNum(uds)+' '+_entUniLbl((typeof NIV_INFO!=='undefined' && NIV_INFO[+pid])||null, uds));
 }
 function _lotCajas(uds, pid){
   const t=(typeof INV_TERM!=='undefined') ? INV_TERM.find(function(x){ return x.id===pid; }) : null;
@@ -19085,7 +19166,9 @@ function _lotCajas(uds, pid){
   return _rzN(cj)+(cj===1?' caja':' cajas')+(r?(' + '+_lotUds(r,pid)):'');
 }
 function _lotNom(pid){ const t=(typeof INV_TERM!=='undefined')
-  ? INV_TERM.find(function(x){ return x.id===pid; }) : null; return (t&&t.label)||('#'+pid); }
+  ? INV_TERM.find(function(x){ return x.id===pid; }) : null;
+  // El Brownie no está en INV_TERM (no es de Inventario M7): su nombre sale de NIV_INFO (24-nov).
+  return (t&&t.label)||((typeof NIV_INFO!=='undefined' && NIV_INFO[+pid])||{}).nom||('#'+pid); }
 
 // ── DE QUÉ ESTÁ HECHO EL SALDO DE UN LOTE ───────────────────────────────
 // Ancla · Producción · Salidas · Devoluciones · Merma · Saldo, en ese orden, que
@@ -19261,8 +19344,11 @@ function lotRender(){
   Object.keys(_uni).forEach(function(pid){
     porProd[+pid]=_uni[pid].map(function(x){ return {lote:x.lote, uds:(x.saldo||0)}; });
   });
-  const ids=(typeof INV_TERM!=='undefined') ? INV_TERM.map(function(t){ return t.id; })
-                                            : Object.keys(porProd).map(Number);
+  // + lo de ENT_PROD que no es de INV_TERM (24-nov: el Brownie con lote), al final.
+  const ids=((typeof INV_TERM!=='undefined') ? INV_TERM.map(function(t){ return t.id; })
+                                             : Object.keys(porProd).map(Number))
+    .concat(ENT_PROD.filter(function(p){ return typeof INV_TERM==='undefined' ? false
+      : !INV_TERM.some(function(t){ return t.id===p; }); }));
   let h='';
   // Si no se pudieron leer las correcciones del conteo, el total de cada
   // producto cuadra igual y ningún número lo delata: hay que decirlo arriba.
@@ -19533,6 +19619,9 @@ function _entPresN(x){ return _rzN(x, (Math.abs(x%1)<1e-9)?0:1); }
 // que dibuja `_entPres` y `_entPresPlano` (Historial, Validar, Traslados).
 function _entUniLbl(I, n){
   if(I && I.presLbl==='paq') return 'paq.';
+  // El Brownie se cuenta en BOLSAS (24-nov): «1 bolsa», «79 bolsas». Solo existe con
+  // ENT_BROWNIE_CON_LOTE (NIV_INFO[533]); los seis panes no tienen presLbl 'bolsa'.
+  if(I && I.presLbl==='bolsa') return (Math.abs((+n||0)-1)<1e-9) ? 'bolsa' : 'bolsas';
   return (Math.abs((+n||0)-1)<1e-9) ? 'unidad' : 'unidades';
 }
 function _entPres(pid, uds){
@@ -20086,6 +20175,7 @@ function _bsExpAhora(d){
 function _bsExpUni(pid, n){
   const I=NIV_INFO[pid], uno=Math.abs((+n||0)-1)<1e-9;
   if(I && I.presLbl==='paq') return uno?'paquete':'paquetes';
+  if(I && I.presLbl==='bolsa') return uno?'bolsa':'bolsas';      // Brownie (24-nov)
   return uno?'unidad':'unidades';
 }
 function _bsExpCant(pid, uds){ const I=NIV_INFO[pid]; return (+uds||0)/((I&&+I.presDiv)||1); }
@@ -20179,7 +20269,7 @@ function bsExportModelo(P, f, meta){
         }
         const lts=l.lotes||[];
         if(!lts.length){
-          const sinPorDef=_entSinLote(pid);
+          const sinPorDef=_entFueSinLote(pid);   // la misma regla que _despSinLoteHTML
           fila(l.cant_uds, sinPorDef?'no lleva lote':'', sinPorDef?'':'sin lote registrado', !qLote);
           return;
         }
@@ -21441,13 +21531,15 @@ function _cajaNombreUom(pid){
 }
 function _rpPresLbl(pid){
   const I=NIV_INFO[pid]||{};
+  if(I.presLbl==='bolsa') return 'Bolsas';                        // Brownie (24-nov)
   return (I.presLbl==='paq') ? ('Paquetes de '+(I.presDiv||1)) : 'Unidades';
 }
 // El rótulo CORTO, para la tabla de lo cargado. Mismo criterio que
 // DESP_UOM_CORTA en Despachos: una línea en paquetes no se llama "u".
 function _rpPresCorta(pid,pres){
   if(pres==='cj') return 'cj';
-  return ((NIV_INFO[pid]||{}).presLbl==='paq') ? 'paq' : 'u';
+  const pl=(NIV_INFO[pid]||{}).presLbl;
+  return pl==='paq' ? 'paq' : (pl==='bolsa' ? 'bolsas' : 'u');
 }
 function rpRender(){
   const body=document.getElementById('rpBody'); if(!body) return;
@@ -21509,7 +21601,10 @@ function rpRender(){
       +'<div class="field" style="flex:1;min-width:180px"><label>Presentación</label><div class="rp-tipo">'
       // LA UNIDAD CHICA VA PRIMERA Y ES EL DEFAULT. Cajas queda de segunda.
       +'<button class="'+(cur.pres==='uds'?'on':'')+'" onclick="_rp.cur.pres=\'uds\';rpRender()">'+esc(_rpPresLbl(cur.pid))+'</button>'
-      +'<button class="'+(cur.pres==='cj'?'on':'')+'" onclick="_rp.cur.pres=\'cj\';rpRender()">Cajas</button>'
+      // «Cajas» solo si el producto TIENE caja (24-nov): el Brownie va en bolsas sueltas, y una
+      // «caja» de cajaU 1 sería una bolsa con otro nombre. Los seis panes la siguen teniendo.
+      +(((NIV_INFO[cur.pid]||{}).cajaU||1)>((NIV_INFO[cur.pid]||{}).presDiv||1)
+        ? '<button class="'+(cur.pres==='cj'?'on':'')+'" onclick="_rp.cur.pres=\'cj\';rpRender()">Cajas</button>' : '')
       +'</div></div>'
       +'</div>'
       // La conversión va en UNIDAD DE VENTA y solo con cajas: "= 96 unidades" para 4
