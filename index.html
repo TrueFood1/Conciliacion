@@ -6353,7 +6353,7 @@ html{-webkit-tap-highlight-color:transparent;-webkit-text-size-adjust:100%}
 // primero —PEGADO_NOTA_OPCIONAL.sql, pegado y verificado el 24-sep: el CHECK
 // solo pide nota a 'en_validacion'— y recién después esta pantalla, que es el
 // orden que evita un botón que deja mandar algo que la base rechaza.
-const BUILD = 'v 24 nov 2026 · b178';   // solo fecha y número (b111): lo que trae cada versión va a la BITACORA
+const BUILD = 'v 24 nov 2026 · b179';   // solo fecha y número (b111): lo que trae cada versión va a la BITACORA
 const CURRENT_YEAR = new Date().getFullYear();
 
 // Reglas automaticas puras (sin factura, sin crear)
@@ -13251,7 +13251,18 @@ async function rzDiagEscenarios(body){
 // LAS FACTURAS DE ANTES DEL CORTE siguen sin lote (`_entSinLote(pid, fecha)`): la 3652 de
 // Abner (18-nov, 2 bolsas apartadas del ajuste) no puede quedar pidiendo un lote que no existe.
 // Va por la FECHA DE LA FACTURA y solo en Despachos: la Tienda la decide la base (punto 3).
-const ENT_BROWNIE_LOTE_DESDE=null;
+//
+// ESTADO AL ENCENDER (b179, medido el 24-nov con las funciones reales bajo jsc):
+//   1. Cumplido: el lote 324 / 3-27 = WH/MO/01553 (1 bolsa) + WH/MO/01557 (78), las dos `done`
+//      con «324 7/03 27» en el chatter → 79 bolsas de producción, ancla 0 (el ancla #8 no tiene
+//      Brownie y las dos órdenes son posteriores a su corte, así que suman enteras).
+//   2. El 316 no aparece (sin orden, fuera del ancla): la bolsa suelta sale con «No sé de qué
+//      lote salió» o en una factura del 24-nov o antes. Escrito a mano da «desconocido».
+//   ⚠️ El pedido #337 (factura del 24-nov) sacó 4 bolsas SIN lote que físicamente son del 324:
+//      el 324 se ve en 79 y en el congelador hay 75 hasta el próximo conteo general.
+//   La merma del Brownie anterior al corte (SP/00385…00393) no entra: ver `_desde` en
+//   _rpCalcularPuntas.
+const ENT_BROWNIE_LOTE_DESDE='2026-11-25';   // ENCENDIDO (b179): facturas del 24-nov y antes, sin lote
 const ENT_BROWNIE_CON_LOTE=!!ENT_BROWNIE_LOTE_DESDE;
 // Desde qué día va por lote cada producto que ANTES salía sin lote. Lo de antes de la fecha
 // sigue sin lote (facturas, merma) y en el Historial no se marca como anomalía.
@@ -13263,8 +13274,11 @@ const ENT_PROD=[451,452,453,503,472,519]                      // los 6 productos
 // NIV_PROD, que no cambia—, así que agregarlo no mete al Brownie en el plan (grep del 24-nov:
 // ningún Object.keys/values/entries(NIV_INFO)). Se cuenta en BOLSAS y no tiene caja:
 // cajaU = presDiv = 1. Mismos números que OP_BROWNIE, con su palabra: 'bolsa'.
+// rend = 80 BOLSAS POR TANDA (b178, BoM 20: 1 premezcla → 80 bolsas), igual que OP_BROWNIE.
+// Todo lo que pasa unidades a batches divide por `rend` (nivUltimas, rzCeldas, _rzRealBatches,
+// diasUnidadesMes): con rend 1, una tanda de 79 bolsas se contaba como 79 tandas.
 if(ENT_BROWNIE_CON_LOTE)
-  NIV_INFO[533]={nom:'Brownie Mix', prem:534, rend:1, cap:0, cajaU:1, presDiv:1, presLbl:'bolsa'};
+  NIV_INFO[533]={nom:'Brownie Mix', prem:534, rend:80, cap:0, cajaU:1, presDiv:1, presLbl:'bolsa'};
 // ── LO QUE SALE POR ENTREGAS SIN LOTE (26-oct-2026, decisión de Andrea) ──
 // «Pan para moler GF (merma)» [481], lo único que compra Good Food: `consu` en Odoo, sin
 // lote, sin conteo. Son las mermas de producción y NO es uno de los seis terminados, así
