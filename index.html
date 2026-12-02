@@ -6353,7 +6353,7 @@ html{-webkit-tap-highlight-color:transparent;-webkit-text-size-adjust:100%}
 // primero —PEGADO_NOTA_OPCIONAL.sql, pegado y verificado el 24-sep: el CHECK
 // solo pide nota a 'en_validacion'— y recién después esta pantalla, que es el
 // orden que evita un botón que deja mandar algo que la base rechaza.
-const BUILD = 'v 24 nov 2026 · b179';   // solo fecha y número (b111): lo que trae cada versión va a la BITACORA
+const BUILD = 'v 2 dic 2026 · b180';   // solo fecha y número (b111): lo que trae cada versión va a la BITACORA
 const CURRENT_YEAR = new Date().getFullYear();
 
 // Reglas automaticas puras (sin factura, sin crear)
@@ -21683,7 +21683,7 @@ function _rpResumenCur(){
 }
 function rpUdsDe(pid,pres,n){ const I=NIV_INFO[pid]||{cajaU:1,presDiv:1};
   return pres==='cj' ? n*I.cajaU : n*I.presDiv; }
-function rpElegirProd(pid){ _rp.cur.pid=pid; _rp.cur.lotes={}; rpRender(); }
+function rpElegirProd(pid){ _rp.cur.pid=pid; _rp.cur.lotes={}; _rp.cur._auto=null; _rp.cur._sinAuto=false; rpRender(); }
 
 // Lotes del producto elegido, FIFO (el más viejo primero).
 //
@@ -21730,6 +21730,17 @@ function rpLotesHtml(){
   const ls=entLotesDisponibles(_rpLotes, _rpSaldo, _rpCorteMs, pid)
     .map(function(x){ return {lote:x.lote, canon:x.lote, key:x.key,
                               saldo:x.saldo, activo:x.activo}; });
+  // UN SOLO LOTE CON SALDO → VIENE ELEGIDO (Andrea, 2-dic). Con un único renglón,
+  // «324 / 3-27 · quedan 79 bolsas» se leía como un campo ya lleno y no como un
+  // botón: Andrea no lo tocó, «Agregar» no hizo nada y el aviso quedó en gris lejos
+  // del botón. Elegido se ve (borde lima + cantidad al lado) y sigue la cantidad
+  // mientras sea el único. Si la persona lo quita, no se vuelve a poner solo
+  // (`_sinAuto`): puede querer «No sé de qué lote salió».
+  if(ls.length===1 && !cur._sinAuto && +cur.cant>0){
+    const k=Object.keys(cur.lotes);
+    if(!k.length){ cur.lotes[ls[0].canon]=cur.cant; cur._auto=ls[0].canon; }
+    else if(k.length===1 && k[0]===cur._auto) cur.lotes[cur._auto]=cur.cant;
+  }
   // Un lote agregado a mano es, por definición, uno que el sistema no conoce: va
   // con los activos, no al fondo con los viejos. Entra ANTES que el rescate de
   // abajo para que conserve su rótulo "agregado" cuando además esté elegido.
@@ -21887,7 +21898,9 @@ function rpIndetQuitar(){
 }
 function rpToggleLote(canon){
   const cur=_rp.cur;
-  if(cur.lotes[canon]!=null){ delete cur.lotes[canon]; boGuardarManual(false); rpRender(); return; }
+  if(cur.lotes[canon]!=null){ delete cur.lotes[canon]; cur._sinAuto=true; cur._auto=null;
+    boGuardarManual(false); rpRender(); return; }
+  cur._auto=null;   // elegido a mano: la cantidad ya no lo arrastra
   // al elegirlo se llena con lo que FALTA para completar la cantidad
   cur.lotes[canon]=_rpLoQueFalta(cur);
   boGuardarManual(false);
@@ -21975,7 +21988,10 @@ function rpAgregarLinea(){
   };
   if(!cur.pid){ pon('Falta el producto.'); return; }
   if(!(+cur.cant>0)){ pon('Falta la cantidad.'); return; }
-  if(!rpValidarLotes()){ pon(''); return; }
+  // El motivo va TAMBIÉN al lado del botón y en ámbar (2-dic): en #rpLoteMsg, gris y
+  // arriba, Andrea no lo vio y el botón pareció no hacer nada.
+  if(!rpValidarLotes()){ const lm=document.getElementById('rpLoteMsg');
+    if(msg) msg.classList.add('rp-falta'); pon(lm?lm.textContent:''); return; }
   const uds=rpUdsDe(cur.pid,cur.pres,+cur.cant);
   const lotes=Object.keys(cur.lotes).map(function(cn,i){
     const o={lote:cn, cant_present:+cur.lotes[cn],
