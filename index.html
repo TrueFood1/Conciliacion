@@ -3715,6 +3715,7 @@ body.es-contable .faces .face:not(.face-op):not([onclick^="irACobros"]):not(.on)
 #vResumen .rz-day.rz-sel{border-color:var(--m-ops);box-shadow:0 0 0 2px rgba(199,125,160,.55)}
 #vResumen .rz-day.rz-sel .rz-ds{color:var(--m-ops)}
 /* Motivo de un intercambio bloqueado: discreto, arriba del calendario. */
+#vResumen .rz-cierre,#vCompras .cp-cierre{margin:0 0 12px;font-size:13px;line-height:1.45;color:var(--text);border-left:2px solid var(--text-3);padding:2px 0 2px 10px}
 #vResumen .rz-aviso{margin:0 0 10px;font-size:12px;color:var(--warn-2);background:rgba(201,154,78,.08);
   border:.5px solid rgba(201,154,78,.3);border-radius:8px;padding:7px 11px;max-width:640px}
 /* El día editado NO lleva borde ámbar: el punto rosa ya lo dice, y el ámbar está reservado a
@@ -6353,7 +6354,7 @@ html{-webkit-tap-highlight-color:transparent;-webkit-text-size-adjust:100%}
 // primero —PEGADO_NOTA_OPCIONAL.sql, pegado y verificado el 24-sep: el CHECK
 // solo pide nota a 'en_validacion'— y recién después esta pantalla, que es el
 // orden que evita un botón que deja mandar algo que la base rechaza.
-const BUILD = 'v 3 dic 2026 · b180';   // solo fecha y número (b111): lo que trae cada versión va a la BITACORA
+const BUILD = 'v 11 dic 2026 · b181';   // solo fecha y número (b111): lo que trae cada versión va a la BITACORA
 const CURRENT_YEAR = new Date().getFullYear();
 
 // Reglas automaticas puras (sin factura, sin crear)
@@ -12217,7 +12218,30 @@ function _medirCfg(){ const c=(typeof _rzCtx!=='undefined' && _rzCtx && _rzCtx.c
 // semana siguiente. El miércoles se prepara la medición del jueves; con la regla sola, «cubre hasta
 // el jue 29» mostraba medio día y no lo que se iba a medir.
 function _medirHasta(hoy){ const d=_dfProx(hoy, _medirCfg().dia, false);
-  return d===_dfAdd(hoy,1) ? _dfAdd(d,7) : d; }
+  return _medirCierre(hoy, d===_dfAdd(hoy,1) ? _dfAdd(d,7) : d); }
+// ── CIERRE DE FIN DE AÑO EN MEDICIÓN Y COMPRAS (Andrea, 11-dic-2026) ──────────────────────────
+// «Premezclas listas hasta el lunes que abrimos, MP justa para medir esa semana, y nada más,
+// porque se daña. Los huevos, lo mínimo para el último día.» Tres reglas, todas con CIERRE y
+// REAPERTURA y `_enCierreAnio` (el bloque de fin de año de rrhh_feriado), así que el año que viene se mueven solas:
+//   1 · La última medición antes del cierre cubre hasta la REAPERTURA, ese día COMPLETO (no al
+//       `frac`: después de tres semanas se arranca con la premezcla del primer día hecha).
+//   2 · Una medición o una entrega que cae adentro del cierre no existe: pasa a la reapertura
+//       (medición) o a la primera semana después (entrega del proveedor).
+//   3 · Lo que se compra cruzando el cierre va SIN margen. La MP de medir cubre hasta la medición
+//       de la reapertura; lo de producción (huevos, huevo líquido) solo hasta el último día.
+function _medirCierre(desde, d){ return (desde<REAPERTURA && d>CIERRE && d<=REAPERTURA) ? REAPERTURA : d; }
+// Cuánto entra del último día de una ventana de medición: completo si es la reapertura.
+function _medirFracDe(hasta){ return hasta===REAPERTURA ? 1 : _medirCfg().frac; }
+// La ventana de medición que sigue a la que termina en `h`.
+function _medirSig(h){ return h===REAPERTURA ? _dfProx(h, _medirCfg().dia, false) : _medirCierre(h, _dfAdd(h,7)); }
+// Qué medición(es) cubren la producción del día `ds`: [{d, w}] (w = fracción).
+function _medQuien(ds, mdia, frac){
+  if(ds===REAPERTURA) return [{d:_dfPrev(CIERRE, mdia), w:1}];          // regla 1
+  const aj=function(d){ return (_enCierreAnio(d) || (d<REAPERTURA && ds>REAPERTURA)) ? REAPERTURA : d; };
+  const dm=_dfPrev(ds, mdia);
+  if(ds===dm){ const a=aj(_dfAdd(ds,-7)); return a===ds ? [{d:ds, w:1}] : [{d:a, w:frac}, {d:ds, w:1-frac}]; }
+  return [{d:aj(dm), w:1}];
+}
 // Productos con día fijo (para sacarlos de "Comprar").
 function _dfPids(){ return new Set(((_rzCtx&&_rzCtx.cfg&&_rzCtx.cfg.diaFijo)||[]).map(function(x){ return +x.producto_id; }).filter(Boolean)); }
 
@@ -12230,16 +12254,28 @@ function _dfCiclo(c, hoy){
   if(dP!=null){ const P0=_dfPrev(hoy,dP), E0=_dfProx(P0,dE,false);
     const E0b=(dE===dP)?P0:E0;          // se pide y llega el mismo día (huevos: lun → lun, 3-oct)
     if(E0b>=hoy){ P=P0; pasado=P0<hoy; } else P=_dfProx(hoy,dP,true); }
-  const E=(dP!=null && dE===dP) ? P : _dfProx(P,dE,false);
+  let E=(dP!=null && dE===dP) ? P : _dfProx(P,dE,false);
+  // Regla 2 del cierre: el proveedor no entrega adentro del cierre; el pedido pasa a la semana de la
+  // reapertura (pedido y entrega se corren juntos, de a semanas).
+  while(_enCierreAnio(E)){ E=_dfAdd(E,7); P=_dfAdd(P,7); }
   let U;
   if(c.uso==='produccion'){
     U=E; if(c.momento!=='antes'){ U=_dfAdd(E,1); for(let i=0;i<60 && !_esProductivo(U);i++) U=_dfAdd(U,1); }   // 60: cruza el cierre de diciembre
   } else { const md=_medirCfg().dia;   // el día de medición (jueves desde el 26-oct-2026)
     // Llega ANTES de medir ese día → se usa esa misma medición; si llega después (o otro día),
     // en la próxima medición.
-    U=(_dfDow(E)===md && c.momento==='antes') ? E : _dfProx(E,md,false); }
+    U=(_dfDow(E)===md && c.momento==='antes') ? E : _dfProx(E,md,false);
+    if(_enCierreAnio(U)) U=REAPERTURA; }                                     // regla 2: se mide al reabrir
   // U2 = hasta dónde cubre este pedido: el pedido siguiente (`cada` semanas; sin config, 1).
-  return {P:P, E:E, U:U, U2:_dfAdd(U, 7*Math.max(1, +c.cada||1)), sinDia:dP==null, pasado:pasado};
+  const cada=Math.max(1, +c.cada||1);
+  let U2=_dfAdd(U, 7*cada);
+  // Lo de MEDIR cruza el cierre: el pedido siguiente es el primero que entrega después de reabrir.
+  // Lo de PRODUCCIÓN no se estira: lo que sobre el último día se bota (huevos).
+  if(c.uso!=='produccion'){ let E2=_dfAdd(E, 7*cada), salto=false;
+    while(_enCierreAnio(E2)){ E2=_dfAdd(E2,7); salto=true; }
+    if(salto){ const md=_medirCfg().dia; U2=(_dfDow(E2)===md && c.momento==='antes') ? E2 : _dfProx(E2,md,false); } }
+  // Regla 3: lo que cruza el cierre va sin margen.
+  return {P:P, E:E, U:U, U2:U2, sinDia:dP==null, pasado:pasado, cruza:(U<=CIERRE && U2>CIERRE) || U===REAPERTURA};
 }
 // Plan por fecha (celdas efectivas: base + ediciones + auto-relleno) hasta `hasta`. Es _rzPerDate
 // sin el tope de 2 semanas: la semana del pedido cae en la 3ª o 4ª, que el calendario no muestra
@@ -12263,9 +12299,9 @@ function _dfVentanas(ci, uso, frac, porFecha, hoy){
       else if(ds<ci.U2){ add(premB,t,1); add(prodB,t,1); }
     } else {
       if(ds<ci.U){ add(premA,t,1); add(prodA,t,1); }
-      else if(ds===ci.U){ add(premA,t,frac); add(premB,t,1-frac); add(prodB,t,1); }
+      else if(ds===ci.U){ const f=(ci.U===REAPERTURA)?1:frac; add(premA,t,f); add(premB,t,1-f); add(prodB,t,1); }
       else if(ds<ci.U2){ add(premB,t,1); add(prodB,t,1); }
-      else if(ds===ci.U2){ add(premB,t,frac); }
+      else if(ds===ci.U2){ add(premB,t,(ci.U2===REAPERTURA)?1:frac); }
     } }
   return {premA:premA, prodA:prodA, premB:premB, prodB:prodB};
 }
@@ -12382,10 +12418,11 @@ async function nivDiaFijo(){
         (D.pedidoLineas||[]).forEach(function(l){ if(l.pid!==pid) return; if((l.ds||'')<ci.E) antesE+=l.qty; else enE+=l.qty; });
         stE=st+antesE; ya=enE; }
       const sobra=Math.max(0, stE-a), rojo=Math.max(0, a-stE);
-      const bruto=Math.max(0, A+_cpColchon(pid, h)-sobra), pedir=Math.max(0, bruto-ya);
+      const mg=ci.cruza ? 0 : _cpColchon(pid, h);                          // regla 3 del cierre
+      const bruto=Math.max(0, A+mg-sobra), pedir=Math.max(0, bruto-ya);
       const difiere=(A>1e-9||h.prom>1e-9) && Math.abs(A-h.prom)>Math.max(h.margen,1e-9);
       return {pid:pid, nombre:(inf.name||('id '+pid)).replace(/^\[[^\]]*\]\s*/,''), uom:uom, stock:st, antes:a, sobra:sobra, rojo:rojo,
-              A:A, B:h.prom, margen:_cpColchon(pid, h), ya:ya, bruto:bruto, pedir:pedir, difiere:difiere,
+              A:A, B:h.prom, margen:mg, ya:ya, bruto:bruto, pedir:pedir, difiere:difiere,
               falta:Math.max(0, A-sobra-ya)}; });   // falta = lo que no alcanza en el periodo, SIN margen
   }
   for(const k of orden){ const g=grupos[k], ci=_dfCiclo(g.cfg, hoy);
@@ -25966,7 +26003,7 @@ function _rzPerDate(){ const m={}; for(let o=0;o<2;o++){ _rzCellsFull(o).forEach
 // que falta), así que partir acá y redondear allá no pierde media premezcla.
 // `hastaX` (opcional): otra ventana con la misma regla — la de la semana siguiente (b155).
 function _rzMedirBatches(hastaX){
-  const frac=_medirCfg().frac, hasta=hastaX||_medirHasta(_rzCtx.hoyStr), perDate=_rzPerDate(), out={};
+  const hasta=hastaX||_medirHasta(_rzCtx.hoyStr), frac=_medirFracDe(hasta), perDate=_dfPorFecha(hasta), out={};
   for(const ds in perDate){ if(ds<_rzCtx.hoyStr || ds>hasta) continue;
     const peso=(ds===hasta)?frac:1, t=perDate[ds];
     for(const k in t) out[+k]=(out[+k]||0)+t[k]*peso; }
@@ -25974,8 +26011,8 @@ function _rzMedirBatches(hastaX){
 }
 // Etiqueta de la ventana — es definición del dato (hasta cuándo cubre), no instrucción de uso.
 function _rzMedirLbl(){
-  const frac=_medirCfg().frac;
-  return {l1:'cubre hasta el '+_fechaCorta(_medirHasta(_rzCtx.hoyStr)), l2:'ese día al '+_rzN(frac*100)+'%'};   // «jue 29»
+  const h=_medirHasta(_rzCtx.hoyStr), frac=_medirFracDe(h);
+  return {l1:'cubre hasta el '+_fechaCorta(h), l2:frac>=1?'ese día completo':('ese día al '+_rzN(frac*100)+'%')};   // «jue 29»
 }
 // Las dos líneas de la ventana, siempre en dos renglones: son dos datos distintos —hasta cuándo
 // cubre, y cómo cuenta ese último día— y corridos en una sola línea se leían como uno solo.
@@ -25990,7 +26027,7 @@ async function rzRecalcAlistar(){ _rzRecalcAuto();
   // que viene después—, para poder adelantar la medición. Lo de esta ventana ya está en el stock y se descuenta.
   _rzAlistarProx=null;
   if(!((_rzAlistar[0]&&_rzAlistar[0].premez)||[]).length){
-    try{ _rzAlistarProx=await nivAlistar([_rzMedirBatches(_dfAdd(_medirHasta(_rzCtx.hoyStr),7))], _rzCtx.stock); }catch(e){ _rzAlistarProx=null; } }
+    try{ _rzAlistarProx=await nivAlistar([_rzMedirBatches(_medirSig(_medirHasta(_rzCtx.hoyStr)))], _rzCtx.stock); }catch(e){ _rzAlistarProx=null; } }
   _rzCompras=await nivCompras(_rzCtx.stock);
   try{ _rzDiaFijo=await nivDiaFijo(); }catch(e){ _rzDiaFijo={error:String(e&&e.message||e)}; }
   try{ _cpAlc=await cpAlcance(); }catch(e){ _cpAlc={error:String(e&&e.message||e)}; } }   // Compras v2
@@ -26001,12 +26038,24 @@ function _rzAvisosPlan(){
   const av=[_calAviso, _calFinAnioAviso(), _calCoberturaAviso(_ymd(fin)), _ritmoAviso, (_planTemp&&_planTemp.error)||''].filter(Boolean);
   return av.length?'<div class="rz-aviso">'+esc(av.join(' · '))+'</div>':'';
 }
+// LA NOTA DEL CIERRE (Andrea, 11-dic-2026): define las ventanas de esas semanas, así que es dato y
+// no instrucción. Desde dos semanas antes del cierre hasta la reapertura; después desaparece sola.
+function _cierreNotaTxt(){
+  const hoy=_rzCtx&&_rzCtx.hoyStr; if(!hoy || hoy<_dfAdd(CIERRE,-13) || hoy>REAPERTURA) return '';
+  const md=_medirCfg().dia, f=function(ds){ return _fechaCorta(ds)+'-'+_MES3[+ds.slice(5,7)-1]; };
+  const m0=_dfProx(REAPERTURA, md, true), m1=_dfProx(m0, md, false);   // la medición de la reapertura y la siguiente
+  return 'Cierre del '+f(_dfAdd(CIERRE,1))+' al '+f(_dfAdd(REAPERTURA,-1))+' · premezclas hasta el '+f(REAPERTURA)+' completo'
+    +' · MP de premezclas para la medición del '+f(m0)+', que cubre hasta el '+f(m1)
+    +' · huevos solo hasta el '+f(CIERRE)+' · todo sin margen, porque se daña';
+}
+const _MES3=['ene','feb','mar','abr','may','jun','jul','ago','set','oct','nov','dic'];
 function rzRender(){
   const body=document.getElementById('rzBody'); if(!body||!_rzCtx) return;
   // Orden mobile-first: 1 pendiente de fabricar · 2 premezclas por medir · 3 comprar ·
   // 4 últimas producciones · 5 inventario.
   // Grilla ~940px centrada. Pulso arriba (calendario), 4 tarjetas iguales, y el detalle a un clic.
   body.innerHTML='<div class="rz-wrap">'
+    + (_cierreNotaTxt()?'<div class="rz-cierre">'+esc(_cierreNotaTxt())+'</div>':'')
     + _rzAvisosPlan()           // calendario de respaldo, feriados sin cargar, ritmo y temporada: se dicen
     + rzStripHtml()
     + rzComprasAvisoHtml()      // compras (b82): solo la franja roja, si algo no alcanza
@@ -26038,7 +26087,7 @@ function rzMedirCard(){
     const px=(_rzAlistarProx[0]&&_rzAlistarProx[0].premez)||[], h=_medirHasta(_rzCtx.hoyStr);
     return '<div class="rz-card4 rz-c4-medir"><div class="rz-c4h">Por medir</div>'
       +'<div class="rz-c4line rz-ok">medido hasta el '+esc(_fechaCorta(h))+' ✓</div>'
-      +'<div class="rz-c4sig">'+_rzVentanaHtml('próxima: hasta el '+_fechaCorta(_dfAdd(h,7)), 'ese día al '+_rzN(_medirCfg().frac*100)+'%')
+      +'<div class="rz-c4sig">'+(function(h2){ const f=_medirFracDe(h2); return _rzVentanaHtml('próxima: hasta el '+_fechaCorta(h2), f>=1?'ese día completo':('ese día al '+_rzN(f*100)+'%')); })(_medirSig(h))
       +'<div class="rz-c4line'+(px.length?'':' rz-ok')+'">'+esc(px.length?lista(px):'ya está todo ✓')+'</div></div></div>';
   }
   const txt=pm.length?lista(pm):'ya está todo ✓';
@@ -26192,8 +26241,10 @@ async function cpAlcance(){
   const C=_rzCtx&&_rzCtx.cfg&&_rzCtx.cfg.compras, D=_rzCtx&&_rzCtx.dfDatos;
   if(!C) return null;
   if(!D||D.error) return {error:(D&&D.error)||'no hay datos de Odoo'};
-  const hoy=_rzCtx.hoyStr, fin=_dfAdd(hoy, CP_DIAS_HORIZONTE-1);
-  const frac=_medirCfg().frac, mdia=_medirCfg().dia;
+  const hoy=_rzCtx.hoyStr, frac=_medirCfg().frac, mdia=_medirCfg().dia;
+  // El horizonte salta el cierre: 4 semanas de días que se trabajan, no de calendario.
+  let fin=_dfAdd(hoy, CP_DIAS_HORIZONTE-1);
+  if(hoy<REAPERTURA && fin>CIERRE) fin=_dfAdd(fin, Math.round((Date.parse(REAPERTURA+'T00:00:00')-Date.parse(CIERRE+'T00:00:00'))/86400000)-1);
   // 1 · batches por medir y por producir, por día
   const premLeft={}; NIV_PROD.forEach(function(p){ premLeft[p]=(_rzCtx.stock.premOh||{})[NIV_INFO[p].prem]||0; });
   const medir={}, prod={};
@@ -26208,8 +26259,8 @@ async function cpAlcance(){
       const r=usarPrem(p, b); if(r<=1e-9) continue;
       // La medición que cubre `ds`: la última del día de medición ≤ ds. El día de medición mismo se
       // reparte: `frac` lo midió la medición anterior, el resto la de ese día.
-      const dm=_dfPrev(ds, mdia), med=function(d, q){ sum(medir, d<hoy?hoy:d, p, q); };
-      if(ds===dm){ med(_dfAdd(ds,-7), r*frac); med(ds, r*(1-frac)); } else med(dm, r); } });
+      // Cierre: la reapertura la mide la última medición de antes, completa (`_medQuien`).
+      _medQuien(ds, mdia, frac).forEach(function(x){ sum(medir, x.d<hoy?hoy:x.d, p, r*x.w); }); } });
   // 2 · materia prima por día
   const cons={};
   const add=function(ds, m){ const c=cons[ds]=cons[ds]||{}; for(const k in m) c[+k]=(c[+k]||0)+m[k]; };
@@ -26250,8 +26301,13 @@ async function cpAlcance(){
     // Sin día de pedido (huevo líquido, «se pide antes del jueves»): el límite es la entrega.
     if(fijo){ ci=_cpCicloProximo(fijo, hoy); U=ci.U; llega=ci.E; pedirEl=(_dfDia(fijo.pide)==null)?ci.E:ci.P; }
     else { U=_dfAddHab(hoy, +pv.demora||0); llega=U; }
-    // ámbar = se acaba antes de que llegue la compra SIGUIENTE (cada `cada` semanas): va en esta.
-    const color=(fallaC && fallaC<U) ? 'rojo' : (fallaC && fallaC<_dfAdd(U, 7*cada)) ? 'ambar' : 'verde';
+    // La compra SIGUIENTE (cada `cada` semanas). Si cae en el cierre (regla 3): lo de medir tiene que
+    // llegar a la medición de la reapertura, porque la compra siguiente recién sirve al día después;
+    // lo de producción no se estira, y ninguno de los dos lleva margen.
+    let sigU=ci ? ci.U2 : _dfAdd(U, 7*cada), cruza=ci ? !!ci.cruza : false;
+    if(!ci && U<=CIERRE && sigU>CIERRE){ cruza=true; if(i.uso==='medicion') sigU=_dfAdd(REAPERTURA,1); }
+    // ámbar = se acaba antes de que llegue la compra SIGUIENTE: va en esta.
+    const color=(fallaC && fallaC<U) ? 'rojo' : (fallaC && fallaC<sigU) ? 'ambar' : 'verde';
     // LLEGA EL MISMO DÍA QUE SE ACABA (Andrea, 15-oct, avena): ya hay algo pedido que llega el día del faltante
     // y, si llegara antes de consumir ese día, no faltaría nada. El hueco es de horas (medición a la mañana,
     // BIO a mediodía): sigue siendo `rojo` para el cálculo, pero se MUESTRA en ámbar y no prende «Falta MP
@@ -26276,11 +26332,11 @@ async function cpAlcance(){
     let sug=0, falta=0;
     if(fijo){ const g=_cpGrupoDF(pid); if(g){ const gg=(g.ci.pasado&&g.sig)?g.sig:g; const f=gg.filas.find(function(x){ return x.pid===pid; });
       sug=f?f.pedir:0; falta=f?f.falta:0; } }
-    else { const H=_dfAdd(llega, 7*cada-1); let q=0, r=0;
+    else { const H=_dfAdd(sigU, -1); let q=0, r=0;
       for(const d of dias){ if(d>H) break; q+=((cons[d]||{})[pid]||0); r+=((rec[pid]||{})[d]||0); }
       const stQ=deficit?0:st; if(deficit) q-=sinCargar;
       falta=Math.max(0, q-stQ-r);
-      if(color!=='verde') sug=Math.max(0, q+_cpColchon(pid, h)-stQ-r); }
+      if(color!=='verde') sug=Math.max(0, q+(cruza?0:_cpColchon(pid, h))-stQ-r); }
     // SOLO MARGEN Y MENOS DE MEDIO SACO → NO SE SUGIERE (Andrea, 15-oct, caso almidón: 2,84 kg de margen se
     // volvían 1 saco de 25 kg). `falta` es lo que no alcanza SIN margen: si es 0, lo sugerido es puro margen,
     // y si además es menos de la mitad de la unidad de compra (saco, múltiplo), no vale un empaque entero.
@@ -26288,7 +26344,7 @@ async function cpAlcance(){
     return {pid:pid, nombre:(inf.name||i.nombre||('id '+pid)).replace(/^\[[^\]]*\]\s*/,'').trim(), uom:uom, proveedor_id:+i.proveedor_id,
             sinCargar:sinCargar, deficit:deficit, fallaC:fallaC,
             stock:st, falla:falla, ultimo:ultimo, color:color, U:U, llega:llega, pedirEl:pedirEl, comprarAntes:comprarAntes,
-            fijo:!!fijo, ci:ci, sug:sug, falta:falta, cada:cada, margen:_cpColchon(pid, h), ya:D.pedido[pid]||0, hueco:hueco}; });
+            fijo:!!fijo, ci:ci, sug:sug, falta:falta, cada:cada, margen:cruza?0:_cpColchon(pid, h), ya:D.pedido[pid]||0, hueco:hueco, cruza:cruza}; });
   // 5 · por pedido: proveedor + entrega (BIO tiene dos: lo del lunes y el huevo líquido del jueves)
   const grupos=[], gk={};
   filas.forEach(function(f){ const pv=_cpCfgProv(f.proveedor_id)||{};
@@ -26483,7 +26539,7 @@ function cpComprarHtml(){
   if(A.error) return '<div class="cp-err">No pude calcularlo: '+esc(A.error)+'</div>';
   const C=_rzCtx.cfg.compras, socia=(_socia===true);
   const abre=function(k, def){ return (_cpAbiertos[k]==null ? def : _cpAbiertos[k]) ? ' open' : ''; };
-  let h='<div class="cp-cmp">';
+  let h='<div class="cp-cmp">'+(_cierreNotaTxt()?'<div class="cp-cierre">'+esc(_cierreNotaTxt())+'</div>':'');
   // SUGERIDO
   const nec=_cpGruposPorComprar(A);
   const nProv=nec.filter(function(g,i){ return nec.findIndex(function(x){ return x.proveedor_id===g.proveedor_id; })===i; }).length;
