@@ -12276,7 +12276,8 @@ function _dfCiclo(c, hoy){
   // Lo de PRODUCCIÓN no se estira: lo que sobre el último día se bota (huevos).
   if(c.uso!=='produccion'){ let E2=_dfAdd(E, 7*cada);
     while(_enCierreAnio(E2)){ E2=_dfAdd(E2,7); salto=true; }
-    if(salto){ const md=_medirCfg().dia; U2=(_dfDow(E2)===md && c.momento==='antes') ? E2 : _dfProx(E2,md,false); } }
+    if(salto){ const md=_medirCfg().dia; U2=(_dfDow(E2)===md && c.momento==='antes') ? E2 : _dfProx(E2,md,false); }
+    else if(_enCierreAnio(U2)) U2=REAPERTURA; }                       // la medición siguiente cae en el cierre: es la de la reapertura
   // Regla 3: lo que cruza el cierre va sin margen.
   return {P:P, E:E, U:U, U2:U2, sinDia:dP==null, pasado:pasado, cruza:(c.uso==='produccion') ? (U<=CIERRE && U2>CIERRE) : (salto || U===REAPERTURA)};
 }
@@ -26048,8 +26049,8 @@ function _cierreNotaTxt(){
   const md=_medirCfg().dia, f=function(ds){ return _fechaCorta(ds)+'-'+_MES3[+ds.slice(5,7)-1]; };
   const m0=_dfProx(REAPERTURA, md, true), m1=_dfProx(m0, md, false);   // la medición de la reapertura y la siguiente
   return 'Cierre del '+f(_dfAdd(CIERRE,1))+' al '+f(_dfAdd(REAPERTURA,-1))+' · premezclas hasta el '+f(REAPERTURA)+' completo'
-    +' · MP de premezclas para la medición del '+f(m0)+', que cubre hasta el '+f(m1)
-    +' · huevos solo hasta el '+f(CIERRE)+' · todo sin margen, porque se daña';
+    +' · MP de premezclas para la medición del '+f(m0)+', que cubre hasta el '+f(m1)+' al '+_rzN(_medirCfg().frac*100)+'%'
+    +' · huevos y huevo líquido solo hasta el '+f(CIERRE)+' · todo sin margen, porque se daña';
 }
 const _MES3=['ene','feb','mar','abr','may','jun','jul','ago','set','oct','nov','dic'];
 function rzRender(){
@@ -26353,14 +26354,14 @@ async function cpAlcance(){
     return {pid:pid, nombre:(inf.name||i.nombre||('id '+pid)).replace(/^\[[^\]]*\]\s*/,'').trim(), uom:uom, proveedor_id:+i.proveedor_id,
             sinCargar:sinCargar, deficit:deficit, fallaC:fallaC,
             stock:st, falla:falla, ultimo:ultimo, color:color, U:U, llega:llega, pedirEl:pedirEl, comprarAntes:comprarAntes,
-            fijo:!!fijo, ci:ci, sug:sug, falta:falta, cada:cada, margen:cruza?0:_cpColchon(pid, h), ya:D.pedido[pid]||0, hueco:hueco, cruza:cruza}; });
+            fijo:!!fijo, ci:ci, sug:sug, falta:falta, cada:cada, margen:cruza?0:_cpColchon(pid, h), ya:D.pedido[pid]||0, hueco:hueco, cruza:cruza, sigU:sigU}; });
   // 5 · por pedido: proveedor + entrega (BIO tiene dos: lo del lunes y el huevo líquido del jueves)
   const grupos=[], gk={};
   filas.forEach(function(f){ const pv=_cpCfgProv(f.proveedor_id)||{};
     const k=f.proveedor_id+'|'+(f.fijo?f.llega:'');
     let g=gk[k]; if(!g){ g=gk[k]={key:k, proveedor_id:f.proveedor_id, nombre:pv.nombre||'', canal:pv.canal||'whatsapp', fijo:f.fijo,
       demora:+pv.demora||0, llega:f.llega, pedirEl:f.pedirEl, ci:f.ci, cada:f.cada, contacto:pv.contacto||'',
-      alcanzaHasta:_dfAdd(f.llega, 7*f.cada), items:[]}; grupos.push(g); }
+      alcanzaHasta:f.sigU||_dfAdd(f.llega, 7*f.cada), items:[]}; grupos.push(g); }
     g.items.push(f); });
   grupos.forEach(function(g){
     g.rojo=g.items.some(_cpRojoDeVerdad);
