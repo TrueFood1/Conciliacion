@@ -12218,7 +12218,10 @@ function _medirCfg(){ const c=(typeof _rzCtx!=='undefined' && _rzCtx && _rzCtx.c
 // semana siguiente. El miércoles se prepara la medición del jueves; con la regla sola, «cubre hasta
 // el jue 29» mostraba medio día y no lo que se iba a medir.
 function _medirHasta(hoy){ const d=_dfProx(hoy, _medirCfg().dia, false);
-  return _medirCierre(hoy, d===_dfAdd(hoy,1) ? _dfAdd(d,7) : d); }
+  // Antes del cierre la víspera es el día HÁBIL anterior (con medición los lunes, el viernes): se
+  // puede medir antes de irse y la tarjeta ya muestra hasta la reapertura (Andrea, 11-dic-2026).
+  const visp=d===_dfAdd(hoy,1) || (d===_dfAddHab(hoy,1) && _medirCierre(hoy, _dfAdd(d,7))===REAPERTURA);
+  return _medirCierre(hoy, visp ? _dfAdd(d,7) : d); }
 // ── CIERRE DE FIN DE AÑO EN MEDICIÓN Y COMPRAS (Andrea, 11-dic-2026) ──────────────────────────
 // «Premezclas listas hasta el lunes que abrimos, MP justa para medir esa semana, y nada más,
 // porque se daña. Los huevos, lo mínimo para el último día.» Tres reglas, todas con CIERRE y
@@ -12268,14 +12271,14 @@ function _dfCiclo(c, hoy){
     if(_enCierreAnio(U)) U=REAPERTURA; }                                     // regla 2: se mide al reabrir
   // U2 = hasta dónde cubre este pedido: el pedido siguiente (`cada` semanas; sin config, 1).
   const cada=Math.max(1, +c.cada||1);
-  let U2=_dfAdd(U, 7*cada);
+  let U2=_dfAdd(U, 7*cada), salto=false;
   // Lo de MEDIR cruza el cierre: el pedido siguiente es el primero que entrega después de reabrir.
   // Lo de PRODUCCIÓN no se estira: lo que sobre el último día se bota (huevos).
-  if(c.uso!=='produccion'){ let E2=_dfAdd(E, 7*cada), salto=false;
+  if(c.uso!=='produccion'){ let E2=_dfAdd(E, 7*cada);
     while(_enCierreAnio(E2)){ E2=_dfAdd(E2,7); salto=true; }
     if(salto){ const md=_medirCfg().dia; U2=(_dfDow(E2)===md && c.momento==='antes') ? E2 : _dfProx(E2,md,false); } }
   // Regla 3: lo que cruza el cierre va sin margen.
-  return {P:P, E:E, U:U, U2:U2, sinDia:dP==null, pasado:pasado, cruza:(U<=CIERRE && U2>CIERRE) || U===REAPERTURA};
+  return {P:P, E:E, U:U, U2:U2, sinDia:dP==null, pasado:pasado, cruza:(c.uso==='produccion') ? (U<=CIERRE && U2>CIERRE) : (salto || U===REAPERTURA)};
 }
 // Plan por fecha (celdas efectivas: base + ediciones + auto-relleno) hasta `hasta`. Es _rzPerDate
 // sin el tope de 2 semanas: la semana del pedido cae en la 3ª o 4ª, que el calendario no muestra
@@ -26236,7 +26239,13 @@ const CP_DIAS_HORIZONTE=28;
 function _cpCfgIns(pid){ const C=_rzCtx&&_rzCtx.cfg&&_rzCtx.cfg.compras; return C ? (C.insumos.find(function(i){ return +i.producto_id===+pid; })||null) : null; }
 function _cpCfgProv(id){ const C=_rzCtx&&_rzCtx.cfg&&_rzCtx.cfg.compras; return C ? (C.proveedores.find(function(p){ return +p.id===+id; })||null) : null; }
 // El ciclo del próximo pedido posible de un insumo con día fijo (nunca uno ya pasado).
-function _cpCicloProximo(fijo, hoy){ let ci=_dfCiclo(fijo, hoy); if(ci.pasado||ci.P<hoy) ci=_dfCiclo(fijo, _dfAdd(ci.E,1)); return ci; }
+function _cpUltimoAntesCierre(ci, hoy){ return !!(ci && ci.cruza && ci.E>hoy && ci.E<=CIERRE); }
+function _cpCicloProximo(fijo, hoy){ let ci=_dfCiclo(fijo, hoy);
+  // Antes del cierre, el último pedido que todavía puede entrar (se pidió tarde, pero la entrega es
+  // después de hoy y es la que llega a la medición de la reapertura) sigue siendo el que se sugiere:
+  // el siguiente recién entrega al volver (Andrea, 11-dic-2026).
+  if((ci.pasado||ci.P<hoy) && !_cpUltimoAntesCierre(ci, hoy)) ci=_dfCiclo(fijo, _dfAdd(ci.E,1));
+  return ci; }
 async function cpAlcance(){
   const C=_rzCtx&&_rzCtx.cfg&&_rzCtx.cfg.compras, D=_rzCtx&&_rzCtx.dfDatos;
   if(!C) return null;
@@ -26330,7 +26339,7 @@ async function cpAlcance(){
     // «Por cargar»: sin el consumo ya usado y con stock 0 (el motor de día fijo ya lo hace: `sobra`
     // nunca baja de 0).
     let sug=0, falta=0;
-    if(fijo){ const g=_cpGrupoDF(pid); if(g){ const gg=(g.ci.pasado&&g.sig)?g.sig:g; const f=gg.filas.find(function(x){ return x.pid===pid; });
+    if(fijo){ const g=_cpGrupoDF(pid); if(g){ const gg=(g.ci.pasado&&g.sig&&!_cpUltimoAntesCierre(g.ci, hoy))?g.sig:g; const f=gg.filas.find(function(x){ return x.pid===pid; });
       sug=f?f.pedir:0; falta=f?f.falta:0; } }
     else { const H=_dfAdd(sigU, -1); let q=0, r=0;
       for(const d of dias){ if(d>H) break; q+=((cons[d]||{})[pid]||0); r+=((rec[pid]||{})[d]||0); }
