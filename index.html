@@ -5530,6 +5530,10 @@ body[data-mod="compras"] .main{--mod:var(--m-comp);--accent:var(--m-comp);--blue
 #vCompras .cp-pill.on{border-color:var(--m-comp);color:var(--m-comp)}
 #vCompras .cp-pill-mas{margin-left:auto;min-width:38px;font-size:16px;line-height:1;padding:7px 12px}
 #vCompras .cp-pill-mas.on{font-size:13px}
+#vCompras .cp-reap{border-color:var(--text-3)}
+#vCompras .cp-reap-h{font-size:15px;font-weight:600;color:var(--text);margin-bottom:2px}
+#vCompras .cp-reap-s{font-size:12px;color:var(--text-2);margin:8px 0 2px}
+#vCompras .cp-reap-n{font-size:12px;color:var(--text-3);margin-top:8px}
 #vCompras .cp-card{background:var(--surface);border:.5px solid var(--border);border-radius:14px;padding:14px 15px;margin-bottom:12px}
 #vCompras .cp-f1{display:flex;align-items:center;justify-content:space-between;gap:10px}
 #vCompras .cp-prov{font-size:19px;font-weight:600;color:var(--text);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -6354,7 +6358,7 @@ html{-webkit-tap-highlight-color:transparent;-webkit-text-size-adjust:100%}
 // primero —PEGADO_NOTA_OPCIONAL.sql, pegado y verificado el 24-sep: el CHECK
 // solo pide nota a 'en_validacion'— y recién después esta pantalla, que es el
 // orden que evita un botón que deja mandar algo que la base rechaza.
-const BUILD = 'v 11 dic 2026 · b181';   // solo fecha y número (b111): lo que trae cada versión va a la BITACORA
+const BUILD = 'v 11 dic 2026 · b182';   // solo fecha y número (b111): lo que trae cada versión va a la BITACORA
 const CURRENT_YEAR = new Date().getFullYear();
 
 // Reglas automaticas puras (sin factura, sin crear)
@@ -12436,6 +12440,14 @@ async function nivDiaFijo(){
     if(ci.pasado){ const ci2=_dfCiclo(g.cfg, _dfAdd(ci.E,1));
       const reg2=(D.registradas||[]).filter(function(x){ return +x.proveedor_id===+g.cfg.proveedor_id && x.entrega_dia===ci2.E; }).map(function(x){ return x.po_nombre; });
       o.sig={ci:ci2, filas:await filasDe(g, ci2, true), sinPlan:ci2.U2>finPlan, registrada:reg2.length?reg2:null}; }
+    // EL PEDIDO DE LA REAPERTURA (Andrea, 11-dic-2026): el primero que entrega después del cierre, para
+    // que Lorena lo vea aparte. Lo que el plan todavía no cubre se toma del consumo real promedio de las
+    // últimas 6 semanas (`B`), y se dice.
+    if(hoy<REAPERTURA && hoy>=_dfAdd(CIERRE,-13)){
+      const ciR=_dfCiclo(g.cfg, _dfAdd(CIERRE,1));
+      const fR=await filasDe(g, ciR, true), sp=ciR.U2>finPlan;
+      if(sp) fR.forEach(function(f){ if(f.B>f.A){ f.A=f.B; f.bruto=Math.max(0, f.A+f.margen-f.sobra); f.pedir=Math.max(0, f.bruto-f.ya); f.estimado=true; } });
+      o.reap={ci:ciR, filas:fR, sinPlan:sp}; }
     out.push(o);
   }
   const metaW0=_rzMetaEfectiva(0);
@@ -26543,13 +26555,30 @@ function _cpMpTablaHtml(A){
 // insumos sueltos; los del mismo pedido se juntan solos en un solo armado, uno por proveedor y entrega).
 let _cpModoPers='prov', _cpSel={};
 const _CP_CHK='<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M5 12l5 5 9-10"/></svg>';
+// TARJETA «BIO · semana de reapertura» (Andrea, 11-dic-2026): el pedido que entrega después del cierre,
+// aparte de lo de hoy. Una tarjeta por proveedor con día fijo; lo frío con su día.
+function _cpReapHtml(){
+  const R=_rzDiaFijo; if(!R||R.error||!R.grupos) return '';
+  const gs=R.grupos.filter(function(g){ return g.reap && g.reap.filas.some(function(f){ return f.pedir>1e-9; }); });
+  if(!gs.length) return '';
+  const porProv={}; gs.forEach(function(g){ const k=g.cfg.proveedor_id; (porProv[k]=porProv[k]||[]).push(g); });
+  return Object.keys(porProv).map(function(k){ const G=porProv[k];
+    const est=G.some(function(g){ return g.reap.filas.some(function(f){ return f.estimado; }); });
+    return '<div class="cp-card cp-reap"><div class="cp-reap-h">'+esc(_cpCorto(G[0].cfg.proveedor||''))+' · semana de reapertura</div>'
+      +G.map(function(g){ const ci=g.reap.ci, med=g.cfg.uso!=='produccion';
+        return '<div class="cp-reap-s">llega '+esc(_fechaCorta(ci.E)+'-'+_MES3[+ci.E.slice(5,7)-1])+(med?(' · para medir desde el '+_fechaCorta(ci.U)):(' · frío, para producir desde el '+_fechaCorta(ci.U)))+'</div>'
+          +g.reap.filas.filter(function(f){ return f.pedir>1e-9; }).map(function(f){
+            return '<div class="cp-sgl"><span class="cp-sgln">'+esc(f.nombre)+'</span><span class="cp-sglq">'+esc(_cpEmpTxt(f, f.pedir))+'</span><span class="cp-sglp">'+esc(_cpCant(f.pedir, f.uom))+'</span></div>'; }).join(''); }).join('')
+      +(est?'<div class="cp-reap-n">la semana que el plan todavía no cubre va con el consumo promedio de las últimas 6 semanas</div>':'')
+      +'</div>'; }).join('');
+}
 function cpComprarHtml(){
   const A=_cpAlc;
   if(!A) return '<div class="cp-vacio">Falta cargar la configuración de Compras (compras_config).</div>';
   if(A.error) return '<div class="cp-err">No pude calcularlo: '+esc(A.error)+'</div>';
   const C=_rzCtx.cfg.compras, socia=(_socia===true);
   const abre=function(k, def){ return (_cpAbiertos[k]==null ? def : _cpAbiertos[k]) ? ' open' : ''; };
-  let h='<div class="cp-cmp">'+(_cierreNotaTxt()?'<div class="cp-cierre">'+esc(_cierreNotaTxt())+'</div>':'');
+  let h='<div class="cp-cmp">'+(_cierreNotaTxt()?'<div class="cp-cierre">'+esc(_cierreNotaTxt())+'</div>':'')+_cpReapHtml();
   // SUGERIDO
   const nec=_cpGruposPorComprar(A);
   const nProv=nec.filter(function(g,i){ return nec.findIndex(function(x){ return x.proveedor_id===g.proveedor_id; })===i; }).length;
