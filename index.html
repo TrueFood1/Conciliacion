@@ -6358,7 +6358,7 @@ html{-webkit-tap-highlight-color:transparent;-webkit-text-size-adjust:100%}
 // primero —PEGADO_NOTA_OPCIONAL.sql, pegado y verificado el 24-sep: el CHECK
 // solo pide nota a 'en_validacion'— y recién después esta pantalla, que es el
 // orden que evita un botón que deja mandar algo que la base rechaza.
-const BUILD = 'v 11 dic 2026 · b182';   // solo fecha y número (b111): lo que trae cada versión va a la BITACORA
+const BUILD = 'v 15 dic 2026 · b183';   // solo fecha y número (b111): lo que trae cada versión va a la BITACORA
 const CURRENT_YEAR = new Date().getFullYear();
 
 // Reglas automaticas puras (sin factura, sin crear)
@@ -6681,7 +6681,7 @@ function sbClient(){ if(!_sb && window.supabase) _sb=window.supabase.createClien
 // las políticas `asistente_no_*`), el servicio de escritura (403, solo socias) y `acceso_es_socia()`.
 // Las lecturas pasan intactas; de las RPC, solo las de leer (lista cerrada).
 var _perfil=null, _sbL=null;     // `var`: sbClient puede correr antes que la línea del `let` de acceso
-const _SOLO_LECTURA_RPC=['tema_vigente','acceso_es_socia','acceso_perfil','asistente_encendido','tienda_por_entregar','tienda_para_facturar','tienda_por_preparar'];
+const _SOLO_LECTURA_RPC=['asistente_puede','tema_vigente','acceso_es_socia','acceso_perfil','asistente_encendido','tienda_por_entregar','tienda_para_facturar','tienda_por_preparar'];
 const SOLO_LECTURA_TXT='Instinct · solo lectura: no se guardó nada.';
 function _soloLecturaStub(){
   const r={data:null, error:{message:SOLO_LECTURA_TXT, code:'SOLO_LECTURA'}, status:403, count:null};
@@ -6691,10 +6691,20 @@ function _soloLecturaStub(){
     apply:function(){ return p; }});
   return p;
 }
+// CAPACIDADES DE ESCRITURA DE INSTINCT (Andrea, 15-dic-2026): de a una, en `asistente_permiso`. La
+// seguridad sigue siendo la RLS (`asistente_no_inserta … or asistente_puede('<capacidad>')`); esto solo
+// deja salir el INSERT de SUS tablas cuando la capacidad está prendida. Update y delete, nunca.
+const _ASIS_CAP_TABLAS={plan_overrides:'editar_plan'};
+var _asisCaps={};
+async function _asisCargarCaps(){ _asisCaps={};
+  if(_perfil!=='asistente' || !_sb) return;
+  const caps=Array.from(new Set(Object.keys(_ASIS_CAP_TABLAS).map(function(t){ return _ASIS_CAP_TABLAS[t]; })));
+  for(const cap of caps){ try{ const {data,error}=await _sb.rpc('asistente_puede',{p_capacidad:cap}); if(!error && data===true) _asisCaps[cap]=true; }catch(e){} } }
 function _sbLectura(c){
   return {auth:c.auth,
     from:function(tabla){ const q=c.from(tabla);
       return new Proxy(q, {get:function(o, k){
+        if(k==='insert' && _asisCaps[_ASIS_CAP_TABLAS[tabla]]) return o[k].bind(o);
         if(k==='insert'||k==='update'||k==='upsert'||k==='delete') return function(){ return _soloLecturaStub(); };
         const v=o[k]; return (typeof v==='function') ? v.bind(o) : v; }}); },
     rpc:function(fn, args, opt){ return _SOLO_LECTURA_RPC.indexOf(fn)>=0 ? c.rpc(fn, args, opt) : _soloLecturaStub(); }};
@@ -6905,6 +6915,7 @@ async function accesoSocia(){
   document.body.classList.toggle('es-lectora', _lectora);
   document.body.classList.toggle('es-asistente', _perfil==='asistente');
   document.body.classList.toggle('es-contable', _perfil==='contable');
+  await _asisCargarCaps();
   franjasPintar();
   return _socia;
 }
