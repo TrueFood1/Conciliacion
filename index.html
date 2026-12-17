@@ -6358,7 +6358,7 @@ html{-webkit-tap-highlight-color:transparent;-webkit-text-size-adjust:100%}
 // primero —PEGADO_NOTA_OPCIONAL.sql, pegado y verificado el 24-sep: el CHECK
 // solo pide nota a 'en_validacion'— y recién después esta pantalla, que es el
 // orden que evita un botón que deja mandar algo que la base rechaza.
-const BUILD = 'v 16 dic 2026 · b184';   // solo fecha y número (b111): lo que trae cada versión va a la BITACORA
+const BUILD = 'v 16 dic 2026 · b185';   // solo fecha y número (b111): lo que trae cada versión va a la BITACORA
 const CURRENT_YEAR = new Date().getFullYear();
 
 // Reglas automaticas puras (sin factura, sin crear)
@@ -6694,21 +6694,25 @@ function _soloLecturaStub(){
 // CAPACIDADES DE ESCRITURA DE INSTINCT (Andrea, 15-dic-2026): de a una, en `asistente_permiso`. La
 // seguridad sigue siendo la RLS (`asistente_no_inserta … or asistente_puede('<capacidad>')`); esto solo
 // deja salir el INSERT de SUS tablas cuando la capacidad está prendida. Update y delete, nunca.
-const _ASIS_CAP_TABLAS={plan_overrides:'editar_plan',
-  // Salidas sin factura (16-dic): la RLS deja solo motivos sin venta y solo lo que Instinct mismo creó.
-  ent_pedido:'salida_sin_factura', ent_pedido_linea:'salida_sin_factura', ent_alisto:'salida_sin_factura',
-  ent_alisto_linea:'salida_sin_factura', ent_alisto_lote:'salida_sin_factura', ent_salida:'salida_sin_factura',
-  ent_odoo_pendiente:'salida_sin_factura', ent_odoo_pendiente_linea:'salida_sin_factura', ent_alisto_borrador:'salida_sin_factura'};
+// Tabla → capacidades que la abren (alcanza una). Salidas (16-dic): la RLS deja solo lo que Instinct mismo
+// creó, sin factura con motivo de regalo/consumo, o con factura de venta.
+const _ASIS_ENT=['salida_sin_factura','entrega_con_factura'];
+const _ASIS_CAP_TABLAS={plan_overrides:['editar_plan'],
+  ent_pedido:_ASIS_ENT, ent_pedido_linea:_ASIS_ENT, ent_alisto:_ASIS_ENT, ent_alisto_linea:_ASIS_ENT,
+  ent_alisto_lote:_ASIS_ENT, ent_salida:_ASIS_ENT, ent_odoo_pendiente:_ASIS_ENT, ent_odoo_pendiente_linea:_ASIS_ENT,
+  ent_alisto_borrador:_ASIS_ENT, ent_pedido_factura:['entrega_con_factura'], ent_salida_verificacion:['entrega_con_factura'],
+  ent_recuento_pendiente:['entrega_con_factura']};
+function _asisAbre(tabla){ return (_ASIS_CAP_TABLAS[tabla]||[]).some(function(k){ return !!_asisCaps[k]; }); }
 var _asisCaps={};
 async function _asisCargarCaps(){ _asisCaps={};
   if(_perfil!=='asistente' || !_sb) return;
-  const caps=Array.from(new Set(Object.keys(_ASIS_CAP_TABLAS).map(function(t){ return _ASIS_CAP_TABLAS[t]; })));
+  const caps=Array.from(new Set([].concat.apply([], Object.keys(_ASIS_CAP_TABLAS).map(function(t){ return _ASIS_CAP_TABLAS[t]; }))));
   for(const cap of caps){ try{ const {data,error}=await _sb.rpc('asistente_puede',{p_capacidad:cap}); if(!error && data===true) _asisCaps[cap]=true; }catch(e){} } }
 function _sbLectura(c){
   return {auth:c.auth,
     from:function(tabla){ const q=c.from(tabla);
       return new Proxy(q, {get:function(o, k){
-        if(k==='insert' && _asisCaps[_ASIS_CAP_TABLAS[tabla]]) return o[k].bind(o);
+        if(k==='insert' && _asisAbre(tabla)) return o[k].bind(o);
         if(k==='insert'||k==='update'||k==='upsert'||k==='delete') return function(){ return _soloLecturaStub(); };
         const v=o[k]; return (typeof v==='function') ? v.bind(o) : v; }}); },
     rpc:function(fn, args, opt){ return _SOLO_LECTURA_RPC.indexOf(fn)>=0 ? c.rpc(fn, args, opt) : _soloLecturaStub(); }};
@@ -21347,7 +21351,9 @@ async function escrituraValidar(id, confirmar){ return escrituraPedir('/validar'
 // La misma llamada para las dos rutas del servicio: /validar (salida de venta) y
 // /trasladar (traslado interno, 1-oct). El cuerpo es {pedido_id, confirmar} en las dos.
 async function escrituraPedir(ruta, id, confirmar, huella){
-  if(_perfil==='asistente') return {st:403, js:{ok:false, motivo:'sin_rol', texto:SOLO_LECTURA_TXT}};
+  // Instinct solo llega a /auto, y solo con la capacidad de entregar (16-dic): el servicio y la base lo vuelven a exigir.
+  if(_perfil==='asistente' && !(ruta==='/auto' && (_asisCaps.entrega_con_factura || _asisCaps.salida_sin_factura)))
+    return {st:403, js:{ok:false, motivo:'sin_rol', texto:SOLO_LECTURA_TXT}};
   let token='';
   try{ const s=await sbClient().auth.getSession();
        token=(s&&s.data&&s.data.session&&s.data.session.access_token)||''; }catch(e){}
@@ -21380,7 +21386,7 @@ async function escrituraPedir(ruta, id, confirmar, huella){
 const ODOO_AUTO_ESPERA_MS=90000;     // Render Free tarda ~50 s en despertar
 const _odooAuto={};                  // pedido_id → {estado:'enviando'|'ok'|'pendiente', txt, en}
 async function entOdooAuto(pedidoId){
-  if(!pedidoId || (_perfil!=='socias' && _perfil!=='equipo')) return;
+  if(!pedidoId || (_perfil!=='socias' && _perfil!=='equipo' && !(_perfil==='asistente' && (_asisCaps.entrega_con_factura || _asisCaps.salida_sin_factura)))) return;
   _odooAuto[pedidoId]={estado:'enviando', txt:'Odoo · pedido '+pedidoId+' · validando…', en:Date.now()};
   _odooAutoPintar();
   let R;
