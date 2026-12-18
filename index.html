@@ -4792,6 +4792,19 @@ body:has(.de-fondo) #tkBtn{display:none}
 .dp-obs-m{font-size:11.5px;color:var(--text-2);line-height:1.45}
 /* Lote en 0 en Truefie (b151): pregunta, no error. Ambar mientras falta la
    respuesta; gris con borde rojo cuando ya se confirmo (va a quedar negativo). */
+/* La nota de la factura que pide producto extra (18-dic): ámbar mientras falta,
+   gris cuando ya se registró o se dijo que no va. Arriba de las líneas, que es
+   donde se perdía. */
+.dp-nota{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:8px;margin:10px 0 12px;
+  background:rgba(233,162,59,.10);border:1px solid rgba(233,162,59,.45)}
+.dp-nota.lista{background:transparent;border-color:var(--border)}
+.dp-nota-t{font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--warn)}
+.dp-nota.lista .dp-nota-t{color:var(--text-3)}
+.dp-nota-x{font-size:14px;color:var(--text);line-height:1.45}
+.dp-nota-ok{font-size:12px;color:var(--text-2)}
+.dp-nota-bot{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.dp-nota-btn{background:var(--lime);color:#0E0E11;border:none;border-radius:8px;padding:10px 14px;
+  min-height:44px;font-family:var(--font);font-size:14px;font-weight:600;cursor:pointer}
 .dp-en0{display:flex;flex-direction:column;gap:6px;padding:8px 10px;border-radius:8px;
   background:rgba(233,162,59,.10);border:1px solid rgba(233,162,59,.45)}
 .dp-en0.ok{background:transparent;border-color:var(--stop-tx,var(--err-8))}
@@ -6358,7 +6371,7 @@ html{-webkit-tap-highlight-color:transparent;-webkit-text-size-adjust:100%}
 // primero —PEGADO_NOTA_OPCIONAL.sql, pegado y verificado el 24-sep: el CHECK
 // solo pide nota a 'en_validacion'— y recién después esta pantalla, que es el
 // orden que evita un botón que deja mandar algo que la base rechaza.
-const BUILD = 'v 16 dic 2026 · b185';   // solo fecha y número (b111): lo que trae cada versión va a la BITACORA
+const BUILD = 'v 18 dic 2026 · b186';   // solo fecha y número (b111): lo que trae cada versión va a la BITACORA
 const CURRENT_YEAR = new Date().getFullYear();
 
 // Reglas automaticas puras (sin factura, sin crear)
@@ -15788,6 +15801,7 @@ async function despLeerFacturas(desdeTodo, hasta, desdeVentana){
       factura_id:m.id, factura:m.name, fecha:m.invoice_date,
       cliente:(m.partner_id&&m.partner_id[1])||'—', cliente_id:(m.partner_id&&m.partner_id[0])||0,
       enVentana: m.invoice_date >= desdeVentana,
+      notaExtra: null, notaTxt: '',
       lineas: lin.map(function(l){
         const uid=(l.product_uom_id&&l.product_uom_id[0])||1;
         const u=_despUom[uid], f=uomFac(uid);   // factor por la caché compartida, no por _despUom
@@ -15799,7 +15813,109 @@ async function despLeerFacturas(desdeTodo, hasta, desdeVentana){
       })
     });
   });
+  await _despLeerNotasExtra(out);
   return out;
+}
+
+// ── LA NOTA DE LA FACTURA QUE PIDE PRODUCTO EXTRA (18-dic-2026) ─────────
+// Daniel, por Andrea: «muchas veces se le pierde en la nota y no lo ve». El caso:
+// la 3702 de Compre Bien Nicoya decía «se envían 3 pizzas de reposición» y salió
+// sin ellas, igual que la entrega anterior. Truefie leía SOLO las líneas de
+// producto (`display_type='product'`) y se saltaba las de nota (`line_note`), así
+// que la nota no llegaba a la pantalla donde se arma el pedido.
+// Solo se marca la nota que pide producto que NO está facturado (reposición,
+// regalía, degustación, muestra): las otras notas de Compre Bien son la
+// referencia de la sucursal («Grecia GC0127883») y pintarlas sería ruido en
+// cada pedido. Estado, no instrucción: la nota se ve y el pedido no se prepara
+// hasta que la salida extra esté registrada o alguien diga que no va.
+// La salida extra se liga a la factura por `ent_pedido.nota = 'factura:<id>'`,
+// que es lo que se lee acá para saber si ya se registró.
+function _despNotaMotivo(txt){
+  const s=String(txt||'').toLowerCase();
+  if(/reposici|repon/.test(s)) return 'reposicion';
+  if(/regal/.test(s)) return 'regalia';
+  if(/degust|muestra/.test(s)) return 'degustacion';
+  return null;
+}
+let _despNotaHecha={};   // factura_id -> id del pedido sin factura ya registrado
+let _despNotaNoVa={};    // factura_id -> {por, en}: alguien dijo que no va (solo en esta sesión)
+async function _despLeerNotasExtra(out){
+  if(!out.length) return;
+  try{
+    const ids=out.map(function(f){ return f.factura_id; });
+    const ns=await odooCall('account.move.line','search_read',
+      [[['move_id','in',ids],['display_type','=','line_note']]],
+      {fields:['move_id','name'],limit:2000,context:{lang:'es_CR'}});
+    const por={};
+    (ns||[]).forEach(function(n){ const txt=String(n.name||'').trim();
+      if(txt && _despNotaMotivo(txt)) (por[n.move_id[0]]=por[n.move_id[0]]||[]).push(txt); });
+    out.forEach(function(f){ const t=por[f.factura_id];
+      if(t){ f.notaTxt=t.join(' · '); f.notaExtra=_despNotaMotivo(f.notaTxt); } });
+    const con=out.filter(function(f){ return f.notaExtra; });
+    if(!con.length) return;
+    const c=sbClient(); if(!c) return;
+    const {data}=await c.from('ent_pedido').select('id,nota').eq('origen','manual')
+      .in('nota', con.map(function(f){ return 'factura:'+f.factura_id; }));
+    (data||[]).forEach(function(r){ const fid=+String(r.nota).split(':')[1];
+      if(fid) _despNotaHecha[fid]=r.id; });
+  }catch(e){ try{ console.warn('[Truefie] notas de factura', (e&&e.message)||e); }catch(_){} }
+}
+// Lo que pide la nota, si se entiende: «3 pizzas» → Pizza, 3 (en su unidad chica).
+// Es solo para llenar el formulario: Daniel lo ve y lo corrige antes de guardar.
+function _despNotaProducto(txt){
+  const s=String(txt||'').toLowerCase();
+  const P=[[/pizza/,472],[/semilla/,452],[/franc/,453],[/bun|hamburg/,503],[/galleta|cookie/,519],[/blanco/,451]];
+  for(const [re,pid] of P){
+    const m=s.match(new RegExp('(\\d+)\\s+(?:[a-zá-ú]+\\s+){0,3}?'+re.source));
+    if(m) return {pid:pid, cant:+m[1]};
+  }
+  return null;
+}
+function _despNotaHTML(f){
+  if(!f || !f.notaExtra || f.tienda) return '';
+  const hecha=_despNotaHecha[f.factura_id], nova=_despNotaNoVa[f.factura_id];
+  const mot=(RP_MOTIVOS.find(function(m){ return m.k===f.notaExtra; })||{}).n||f.notaExtra;
+  let h='<div class="dp-nota'+((hecha||nova)?' lista':'')+'">'
+    +'<div class="dp-nota-t">Nota de la factura</div>'
+    +'<div class="dp-nota-x">'+esc(f.notaTxt)+'</div>';
+  if(hecha) h+='<div class="dp-nota-ok">'+esc(mot)+' registrada · salida #'+esc(String(hecha))+'</div>';
+  else if(nova) h+='<div class="dp-nota-ok">No va · '+esc(nova.por||'')+'</div>'
+    +'<button class="dp-deshacer" onclick="despNotaNoVa(0)">Deshacer</button>';
+  else h+='<div class="dp-nota-bot">'
+    +'<button class="dp-nota-btn" onclick="despNotaRegistrar()">Agregar '+esc(mot.toLowerCase())+'</button>'
+    +'<button class="dp-nose" onclick="despNotaNoVa(1)">No va</button></div>';
+  return h+'</div>';
+}
+async function despNotaNoVa(si){
+  const f=_despFacAbierta(); if(!f) return;
+  if(si){
+    let por='';
+    try{ const c=sbClient(); const {data:{user}}=await c.auth.getUser(); por=(user&&user.email)||''; }catch(e){}
+    _despNotaNoVa[f.factura_id]={por:por, en:new Date().toISOString()};
+  }else delete _despNotaNoVa[f.factura_id];
+  despRender();
+}
+// Abre «Sin factura» con todo lo que se sabe puesto: motivo, cliente, de qué
+// factura es y, si la nota lo dice claro, producto y cantidad. El lote lo elige
+// Daniel ahí, con el mismo selector y los mismos saldos de siempre.
+function despNotaRegistrar(){
+  const f=_despFacAbierta(); if(!f) return;
+  const fac={id:f.factura_id, nombre:f.factura, corta:_despFacCorta(f.factura), txt:f.notaTxt};
+  irAReporte();
+  _rpReset(true);
+  _rp.tipo='sin'; _rp.motivo=f.notaExtra;
+  _rp.cliente=f.cliente_id?{id:f.cliente_id, nombre:f.cliente}:null;
+  _rp.destinatario=('Nota de la factura '+fac.corta).slice(0,120);
+  _rp.notaFactura=fac;
+  const pr=_despNotaProducto(f.notaTxt);
+  if(pr){ _rp.cur.pid=pr.pid; _rp.cur.cant=String(pr.cant); _rp.cur.pres='uds'; }
+  rpRender();
+}
+function rpNotaVolver(){
+  const fid=_rp && _rp.notaFactura && _rp.notaFactura.id;
+  if(_rp) _rp.notaFactura=null;
+  irADespachos();
+  if(fid) despAbrir(fid);
 }
 
 async function despCargarLotes(){
@@ -17016,6 +17132,7 @@ function despRenderPedido(body){
     +'<div class="dp-cab-sub">'+(f.tienda?(esc(f.factura)+' · '+_tdEntregaHTML(f.tienda)):(esc(_despFacCorta(f.factura))
     +entPdfBtn(f.factura_id, f.factura, f.cliente)))+' · '+esc(_despDia(f.fecha))+' · '
     +f.lineas.length+(f.lineas.length===1?' producto':' productos')+'</div></div>';
+  h+=_despNotaHTML(f);
   h+='<div class="dp-lin'+(f.tienda?' dp-tienda':'')+'">';
   f.lineas.forEach(function(L,i){
     const e=_despEst(f,i), disp=_despLotesDe(L.producto_id);
@@ -17661,7 +17778,13 @@ function _despPendientes(f){
                                      : obsoletos+' lotes elegidos ya no estan disponibles');
   if(en0) p.push(en0===1 ? 'Falta confirmar un lote en 0' : 'Falta confirmar '+en0+' lotes en 0');
   if(marcadas) p.push(marcadas+(marcadas===1?' no se entrega':' no se entregan'));
-  return {txt:p.join(' · '), frena:!!(sinLote||mal||obsoletos||en0)};
+  // La nota de la factura que pide producto extra FRENA, como un lote que falta:
+  // es justo lo que se perdía. Se suelta con la salida registrada o con «No va».
+  // Al CORREGIR no frena: el pedido ya se preparó una vez y la nota ya se vio.
+  const notaPend=!!(f.notaExtra && !f.tienda && !_despNotaHecha[f.factura_id]
+    && !_despNotaNoVa[f.factura_id] && !despCorrigiendo());
+  if(notaPend) p.unshift('Falta la '+((RP_MOTIVOS.find(function(m){ return m.k===f.notaExtra; })||{}).n||'salida').toLowerCase()+' de la nota');
+  return {txt:p.join(' · '), frena:!!(sinLote||mal||obsoletos||en0||notaPend)};
 }
 // «sin lote» en UN lugar (26-oct): en un terminado es una anomalía (ámbar, `clase`); en lo que
 // no tiene lote por definición (ENT_SIN_LOTE) es el estado normal y va en gris.
@@ -21640,6 +21763,11 @@ function rpRender(){
   const body=document.getElementById('rpBody'); if(!body) return;
   const R=_rp, cur=R.cur;
   let h='';
+  // Vino de la nota de una factura (18-dic): se dice de cuál y se puede volver.
+  if(R.notaFactura) h+='<div class="dp-nota" style="margin-top:0">'
+    +'<div class="dp-nota-t">Nota de la factura '+esc(R.notaFactura.corta)+'</div>'
+    +'<div class="dp-nota-x">'+esc(R.notaFactura.txt)+'</div>'
+    +'<div class="dp-nota-bot"><button class="btn btn-sm" onclick="rpNotaVolver()">← Volver al pedido</button></div></div>';
 
   // ── 1 · LA DECISIÓN ────────────────────────────────────────────────────
   h+='<div class="rp-sec"><div class="rp-sec-t">Tipo de salida</div>'
@@ -22134,6 +22262,7 @@ async function rpGuardar(){
       cliente_id:(_rp.cliente?_rp.cliente.id:null),
       cliente_nombre:(_rp.cliente?_rp.cliente.nombre:null),
       destinatario:((_rp.destinatario||'').trim()||null),
+      nota:((_rp.notaFactura && _rp.tipo==='sin') ? ('factura:'+_rp.notaFactura.id) : null),
       motivo:_rp.motivo, creado_por:email }).select('id').single();
     if(e1) throw e1;
     paso='líneas del pedido';
@@ -22271,6 +22400,12 @@ async function rpGuardar(){
     // activo, pero la cadena de filas queda como evidencia. `_rp.boRef` se suelta
     // para que el despacho siguiente sea un borrador nuevo y no una continuación.
     if(_rp.boRef){ const _r=_rp.boRef; _rp.boRef=null; await boCerrar('manual', _r, ped.id); }
+    // Vino de la nota de una factura: queda ligada y se vuelve a ese pedido, que
+    // ya no está frenado. Es el camino que Daniel espera: agregar y seguir armando.
+    const _nf=(_rp.notaFactura && _rp.tipo==='sin') ? _rp.notaFactura : null;
+    if(_nf){ _despNotaHecha[_nf.id]=ped.id; _rpReset(false); rpCargarLotes();
+      _rpGuardando=false; if(btn) btn.disabled=false;
+      irADespachos(); despAbrir(_nf.id); return; }
     _rpReset(false);                       // conserva la fecha; cliente y tipo se eligen de nuevo
     rpRender(); rpCargarLotes();           // saldos frescos
     // Y la lista de Pendientes, que acaba de ganar un traslado interno por hacer.
