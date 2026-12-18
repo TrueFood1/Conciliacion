@@ -15866,8 +15866,8 @@ function _despNotaProducto(txt){
   const s=String(txt||'').toLowerCase();
   const P=[[/pizza/,472],[/semilla/,452],[/franc/,453],[/bun|hamburg/,503],[/galleta|cookie/,519],[/blanco/,451]];
   for(const [re,pid] of P){
-    const m=s.match(new RegExp('(\\d+)\\s+(?:[a-zá-ú]+\\s+){0,3}?'+re.source));
-    if(m) return {pid:pid, cant:+m[1]};
+    const m=s.match(new RegExp('(\\d+)\\s+(?:[a-zá-ú]+\\s+){0,3}?(?:'+re.source+')'));
+    if(m && +m[1]>0) return {pid:pid, cant:+m[1]};
   }
   return null;
 }
@@ -15902,6 +15902,9 @@ function despNotaRegistrar(){
   const f=_despFacAbierta(); if(!f) return;
   const fac={id:f.factura_id, nombre:f.factura, corta:_despFacCorta(f.factura), txt:f.notaTxt};
   irAReporte();
+  // Si había una salida sin factura a medio cargar, no se pisa en silencio: su
+  // borrador ya quedó guardado (boGuardarManual) y se puede retomar después.
+  if(_boAlgoManual()) boGuardarManual(false);
   _rpReset(true);
   _rp.tipo='sin'; _rp.motivo=f.notaExtra;
   _rp.cliente=f.cliente_id?{id:f.cliente_id, nombre:f.cliente}:null;
@@ -16865,7 +16868,7 @@ function _boRefDe_rp(){
 function _boFotoManual(){
   if(!_rp) return {lineas:{}};
   return {manual:{lineas:_rp.lineas, cur:_rp.cur, cliente:_rp.cliente, tipo:_rp.tipo,
-                  motivo:_rp.motivo, destinatario:_rp.destinatario},
+                  motivo:_rp.motivo, destinatario:_rp.destinatario, notaFactura:_rp.notaFactura||null},
           lineas:{}};   // `lineas` vacío: el contador de lotes de la tira usa el de abajo
 }
 function _boAlgoManual(){
@@ -16893,6 +16896,7 @@ function boAbrirManual(ref){
     _rp.cur.indetAbierto=false;
     _rp.cliente=m.cliente||null; _rp.tipo=m.tipo||null; _rp.motivo=m.motivo||null;
     _rp.destinatario=m.destinatario||'';
+    _rp.notaFactura=m.notaFactura||null;
     _rp.boRef=String(ref);
     rpRender();
   }
@@ -22403,7 +22407,7 @@ async function rpGuardar(){
     // Vino de la nota de una factura: queda ligada y se vuelve a ese pedido, que
     // ya no está frenado. Es el camino que Daniel espera: agregar y seguir armando.
     const _nf=(_rp.notaFactura && _rp.tipo==='sin') ? _rp.notaFactura : null;
-    if(_nf){ _despNotaHecha[_nf.id]=ped.id; _rpReset(false); rpCargarLotes();
+    if(_nf){ _despNotaHecha[_nf.id]=ped.id; _rpReset(false); rpCargarLotes(); try{ _pd=null; }catch(e){}
       _rpGuardando=false; if(btn) btn.disabled=false;
       irADespachos(); despAbrir(_nf.id); return; }
     _rpReset(false);                       // conserva la fecha; cliente y tipo se eligen de nuevo
